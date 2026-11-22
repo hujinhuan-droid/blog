@@ -1989,7 +1989,7 @@ function route() {
   if (!hash.startsWith("#/admin")) document.body.classList.remove("admin-mode");
   if (hash.startsWith("#/admin")) {
     // 管理后台脚本（压缩后约 116KB）仅后台需要，首次进入时按需加载，不再随读者首屏下载。
-    window.loadScriptOnce("/js/admin.min.js")
+    window.loadScriptOnce("/js/admin.min.js?v=" + (window.__ASSET_V || "24"))
       .then(() => {
         // 加载期间用户可能已切走，仅当仍在后台路由时才渲染
         if (location.hash.startsWith("#/admin") && typeof window.renderAdmin === "function") window.renderAdmin();
@@ -2131,6 +2131,12 @@ async function init() {
   // View Transitions 渐进增强：支持的浏览器在 SPA 路由切换时获得原生交叉淡入，
   // 不支持 / 用户偏好减少动画 / 任何异常时静默回退到普通 route()，零回归。
   function routeVT() {
+    // 后台导航由 renderAdmin() 内部的 View Transition 负责。
+    // 这里再套一层会形成嵌套 VT：快照被冻结在骨架屏，页面表现为「点了进不去」。
+    if (location.hash.startsWith("#/admin") && document.body.classList.contains("admin-mode")) {
+      route();
+      return;
+    }
     try {
       const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (typeof document.startViewTransition === "function" && !reduce) {
@@ -2154,6 +2160,13 @@ async function init() {
       renderNav();
     } else {
       CURRENT_USER = u;
+    }
+    // 后台脚本可能早于登录态返回：那时 CURRENT_USER 还是空，后台会误渲染登录页。
+    // 登录态就绪后若仍在后台路由且当前是登录视图，补渲染一次真正的后台。
+    if (u && u.role === "admin" && location.hash.startsWith("#/admin") &&
+        !document.body.classList.contains("admin-mode") &&
+        typeof window.renderAdmin === "function") {
+      window.renderAdmin();
     }
   }).catch(() => {});
   buildAskBot();

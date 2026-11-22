@@ -1719,3 +1719,7 @@ body.dark .issue-chip.warning { color: #f5c26b; background: #3a2c14; border-colo
 .cal-chip { display: block; font-size: 11px; padding: 4px 6px; margin-bottom: 4px; border-radius: 6px; background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: grab; }
 .cal-chip:hover { background: color-mix(in srgb, var(--primary) 24%, transparent); }
 @media (max-width: 700px) { .cal-cell { min-height: 60px; padding: 4px; } .cal-chip { font-size: 10px; } }
+/* 后台导航过渡：CSS 淡入，避免视图过渡冻结异步渲染的骨架屏 */
+@keyframes admin-fade-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.admin-main.admin-fade { animation: admin-fade-in .22s ease-out; }
+@media (prefers-reduced-motion: reduce) { .admin-main.admin-fade { animation: none; } }

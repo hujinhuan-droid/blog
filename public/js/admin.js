@@ -413,16 +413,20 @@ function setTitle(t) {
   if (elx) elx.textContent = t;
 }
 
-// 后台路由切换套用 View Transitions（首屏无 admin-mode，不套动画避免闪一下）
+// 后台导航过渡：用 CSS 淡入而非 View Transitions。
+// 各后台页的内容是异步加载的，VT 在回调返回时就把「骨架屏」拍成新快照，
+// 异步内容到达前会一直冻结在旧画面，表现为点了菜单进不去；嵌套 VT 更会直接冲突。
 function renderAdmin() {
+  renderAdminInner();
   try {
     const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (document.body.classList.contains("admin-mode") && typeof document.startViewTransition === "function" && !reduce) {
-      document.startViewTransition(() => { renderAdminInner(); });
-      return;
+    const main = document.getElementById("admin-main");
+    if (main && !reduce) {
+      main.classList.remove("admin-fade");
+      void main.offsetWidth; // 强制重排，保证连续导航时动画重新触发
+      main.classList.add("admin-fade");
     }
   } catch {}
-  renderAdminInner();
 }
 
 function renderAdminInner() {
