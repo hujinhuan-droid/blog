@@ -492,8 +492,11 @@ body.dark .editor-preview { background: #11141a; }
 body.dark .admin-table th { background: #11141a; }
 
 /* 分页控件 */
-.pager { display: flex; gap: 14px; align-items: center; justify-content: center; margin: 26px 0 6px; }
+.pager { display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; margin: 26px 0 6px; }
 .pager .muted { font-size: 14px; }
+.pager-of { display: inline-flex; align-items: center; gap: 5px; font-size: 14px; color: var(--muted); }
+.pager-jump-input { width: 54px; padding: 5px 6px; text-align: center; font-size: 14px; line-height: 1.4; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; outline: none; }
+.pager-jump-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); }
 
 /* 文章评论区 */
 .comments { margin-top: 46px; border-top: 1px solid var(--border); padding-top: 26px; }

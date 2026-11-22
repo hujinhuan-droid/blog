@@ -40,6 +40,7 @@ const I18N = {
     cat_all: "全部",
     featured_tag: "✨ 精选", read_more: "阅读全文 →",
     prev: "← 上一页", next: "下一页 →", pager_of: "第 {0} / {1} 页",
+    pager_jump: "跳转", pager_jump_aria: "输入页码跳转到指定页", pager_jump_invalid: "请输入有效页码",
     loading: "加载中…",
     empty_posts: "还没有文章，去管理后台写第一篇吧。",
     empty_cat: "该分类下还没有文章。",
@@ -74,6 +75,7 @@ const I18N = {
     cat_all: "全部",
     featured_tag: "✨ 精選", read_more: "閱讀全文 →",
     prev: "← 上一頁", next: "下一頁 →", pager_of: "第 {0} / {1} 頁",
+    pager_jump: "跳轉", pager_jump_aria: "輸入頁碼跳轉到指定頁", pager_jump_invalid: "請輸入有效頁碼",
     loading: "載入中…",
     empty_posts: "還沒有文章，去管理後台寫第一篇吧。",
     empty_cat: "該分類下還沒有文章。",
@@ -108,6 +110,7 @@ const I18N = {
     cat_all: "All",
     featured_tag: "✨ Featured", read_more: "Read →",
     prev: "← Prev", next: "Next →", pager_of: "Page {0} / {1}",
+    pager_jump: "Go", pager_jump_aria: "Enter a page number to jump", pager_jump_invalid: "Enter a valid page number",
     loading: "Loading…",
     empty_posts: "No posts yet — write the first one in the admin panel.",
     empty_cat: "No posts in this category.",
@@ -1039,15 +1042,47 @@ function renderHomeBody() {
 
   if (pageCount > 1) {
     const pager = el(`<div class="pager"></div>`);
+    // 保留各语言的「第 X / Y 页」句式，仅把当前页码换成可输入框
+    const ofText = t("pager_of", homePage, pageCount);
+    const at = ofText.indexOf(String(homePage));
+    const ofBefore = at >= 0 ? ofText.slice(0, at) : "";
+    const ofAfter = at >= 0 ? ofText.slice(at + String(homePage).length) : ofText;
     pager.innerHTML = `
       <button class="btn btn-sm" id="pg-prev" ${homePage <= 1 ? "disabled" : ""}>${t("prev")}</button>
-      <span class="muted">${t("pager_of", homePage, pageCount)}</span>
+      <label class="pager-of">
+        ${escHtml(ofBefore)}<input class="pager-jump-input" id="pg-jump-input" type="text" inputmode="numeric" autocomplete="off" value="${homePage}" aria-label="${escHtml(t("pager_jump_aria"))}" />${escHtml(ofAfter)}
+      </label>
+      <button class="btn btn-sm" id="pg-jump-btn">${t("pager_jump")}</button>
       <button class="btn btn-sm" id="pg-next" ${homePage >= pageCount ? "disabled" : ""}>${t("next")}</button>`;
     body.appendChild(pager);
     const prev = document.getElementById("pg-prev");
     const next = document.getElementById("pg-next");
     if (prev) prev.onclick = () => { homePage--; renderHomeBody(); window.scrollTo(0, 0); };
     if (next) next.onclick = () => { homePage++; renderHomeBody(); window.scrollTo(0, 0); };
+    const jumpInput = document.getElementById("pg-jump-input");
+    const jumpBtn = document.getElementById("pg-jump-btn");
+    const jump = () => {
+      if (!jumpInput) return;
+      const raw = String(jumpInput.value || "").trim();
+      if (!/^\d+$/.test(raw)) {
+        jumpInput.value = String(homePage);
+        toast(t("pager_jump_invalid"));
+        return;
+      }
+      const n = Math.min(pageCount, Math.max(1, Number(raw)));
+      if (n === homePage) { jumpInput.value = String(n); return; }
+      homePage = n;
+      renderHomeBody();
+      window.scrollTo(0, 0);
+    };
+    if (jumpBtn) jumpBtn.onclick = jump;
+    if (jumpInput) {
+      jumpInput.onfocus = () => jumpInput.select();
+      jumpInput.onkeydown = (e) => {
+        if (e.key === "Enter") { e.preventDefault(); jump(); }
+        else if (e.key === "Escape") { jumpInput.value = String(homePage); jumpInput.blur(); }
+      };
+    }
   }
 }
 
