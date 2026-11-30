@@ -1,0 +1,22 @@
+---
+export const prerender = false;
+
+import SiteLayout from "../layouts/SiteLayout.astro";
+import { settings, allTags, baseOf, initialData } from "../lib/data";
+
+Astro.response.status = 404;
+const cfg = await settings();
+const tags = await allTags();
+const base = baseOf(Astro.request);
+const siteTitle = cfg.site_title || "AI Agent 博客";
+---
+
+<SiteLayout
+  title={`页面不存在 - ${siteTitle}`}
+  description="页面不存在"
+  canonical={base + "/404"}
+  settings={cfg}
+  initial={initialData({ settings: cfg, tags })}
+>
+  <div class="empty"><h1>页面不存在</h1><p><a href="/">返回首页</a></p></div>
+</SiteLayout>

@@ -8,3 +8,5 @@ npm-debug.log*
 .workbuddy/
 tmp/
 .gen_covers/
+.astro/
+dist/

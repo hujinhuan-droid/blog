@@ -55,12 +55,12 @@ import {
   getNeighbors,
 } from "./db";
 import {
-  json, anonCache, isAdmin, readJson, cardOf, escHtmlS, absUrl, isCrawler,
+  json, anonCache, isAdmin, readJson, cardOf, escHtmlS, absUrl,
   classifyDevice, classifySource, visitorHash, securityHeaders, assetCacheControl,
 } from "./util";
-import {
-  prerenderHome, prerenderPost, prerenderTag, robotsTxt, handleFeed, handleSitemap, maintenancePage,
-} from "./ssr";
+// R27 阶段2：前台文档由 Astro 渲染；SSG 端点（robots/sitemap/feed）也迁至 Astro。
+import { handle as astroHandle } from "@astrojs/cloudflare/handler";
+import { maintenancePage } from "./maintenance";
 import {
   GEMINI_MODEL, callAI, callGemini, extractJsonArray, embedText, genCoverImage, buildCoverPrompt, cosine,
   upsertVector, queryVectors, parseEmbedding, vectorStats,
@@ -1733,14 +1733,16 @@ export async function handleApi(req: Request, env: Env, path: string[], method: 
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname.split("/").filter(Boolean); // ['api', ...] 或 []
 
-    // 站点地图与 RSS（公开）：读多写少，走边缘缓存；发布联动会主动失效
-    if (path[0] === "robots.txt") return await cachedResponse(req, "/robots.txt", 600, () => robotsTxt(env, req));
-    if (path[0] === "sitemap.xml") return await cachedResponse(req, "/sitemap.xml", 300, () => handleSitemap(env, req));
-    if (path[0] === "feed.xml") return await cachedResponse(req, url.search ? "/feed.xml" + url.search : "/feed.xml", 300, () => handleFeed(env, req));
+    // 站点地图与 RSS（公开）：读多写少，走边缘缓存；发布联动会主动失效。
+    // 响应体由 Astro 端点生成，Worker 仍保留缓存与 purge 语义。
+    const astroRender = () => astroHandle(req, env, ctx);
+    if (path[0] === "robots.txt") return await cachedResponse(req, "/robots.txt", 600, astroRender);
+    if (path[0] === "sitemap.xml") return await cachedResponse(req, "/sitemap.xml", 300, astroRender);
+    if (path[0] === "feed.xml") return await cachedResponse(req, url.search ? "/feed.xml" + url.search : "/feed.xml", 300, astroRender);
 
     // API 请求统一交给 Hono：建表兜底 / 用户解析 / 写后失效 / 错误兜底均为其中间件，
     // 业务路由未迁移部分由 apiApp 的兼容兜底转交 handleApi（接口契约不变）。
@@ -1756,30 +1758,11 @@ export default {
       });
     }
 
-    // 爬虫 / 社交抓取：对内容路由返回服务端预渲染（含 title / 描述 / OG / JSON-LD / 正文），提升 SEO 与分享卡片。
-    // 走边缘缓存（varyUA）：SSR 结果只由文章内容+设置决定，发布联动会 purge；缓存命中直接省掉 D1 查询。
-    if (isCrawler(req.headers.get("user-agent") || "")) {
-      if (path.length === 0) return await cachedResponse(req, "/", 600, () => prerenderHome(env, req), true);
-      if (path[0] === "post" && path.length === 2) {
-        const slug = decodeURIComponent(path[1]);
-        return await cachedResponse(req, "/post/" + encodeURIComponent(slug), 600, () => prerenderPost(env, slug, req), true);
-      }
-      if (path[0] === "tag" && path.length === 2) {
-        const tag = decodeURIComponent(path[1]);
-        return await cachedResponse(req, "/tag/" + encodeURIComponent(tag), 600, () => prerenderTag(env, tag, req), true);
-      }
-    }
-
-    // 非 API 请求：交给静态资源（SPA 回退由 wrangler.toml 的 not_found_handling 处理）
-    const assetResp = await env.ASSETS.fetch(req);
-    // 对「文档型」SPA 路由（末段无文件扩展名，如 /、/post/xxx、/tag/xxx）禁用边缘缓存，
-    // 确保每次都回到 Worker：爬虫 UA 才能拿到预渲染 HTML，而不是被缓存的 SPA 空壳误导搜索引擎。
-    // 真实静态资源（/css、/js、/vendor、图片等带扩展名）不受影响，照常边缘缓存。
     const lastSeg = path[path.length - 1] || "";
     // /index.html 也视为文档（SW 会预缓存它），否则离线回退拿到的是没有默认 OG 的旧外壳
     const isDocRoute = !/\.[a-z0-9]+$/i.test(lastSeg) || lastSeg.toLowerCase() === "index.html";
+    // 流量来源采集：仅记录来自外部/搜索引擎的访问（同站内部跳转不计），按天+域名聚合，写入 referer_daily
     if (isDocRoute) {
-      // 流量来源采集：仅记录来自外部/搜索引擎的访问（同站内部跳转不计），按天+域名聚合，写入 referer_daily
       try {
         const ref = req.headers.get("referer");
         if (ref) {
@@ -1790,6 +1773,32 @@ export default {
           }
         }
       } catch {}
+    }
+
+    // R27：前台页面（首页 / 文章 / 标签）由 Astro 渲染。所有 UA 拿到同一份完整 HTML，
+    // 不再按爬虫 UA 分裂两套模板；边缘缓存仍按路径缓存，发布联动 purge 继续生效。
+    const isAstroRoute =
+      path.length === 0 ||
+      (path[0] === "post" && path.length === 2) ||
+      (path[0] === "tag" && path.length === 2);
+    if (isAstroRoute) {
+      try {
+        const safeSeg = (v: string) => { try { return encodeURIComponent(decodeURIComponent(v)); } catch { return encodeURIComponent(v); } };
+        const key = path.length === 0 ? "/" : "/" + path[0] + "/" + safeSeg(path[1]);
+        const astroResp = await cachedResponse(req, key, 600, astroRender);
+        const h = new Headers(astroResp.headers);
+        h.set("Cache-Control", "no-store");
+        for (const [k, v] of Object.entries(securityHeaders())) h.set(k, v);
+        h.delete("content-length");
+        return new Response(astroResp.body, { status: astroResp.status, headers: h });
+      } catch (e) {
+        // Astro 渲染异常时降级到原静态 SPA 外壳 + 首屏注入，保证站点不中断。
+      }
+    }
+
+    // 非 API 请求：交给静态资源（SPA 回退由 wrangler.toml 的 not_found_handling 处理）
+    const assetResp = await env.ASSETS.fetch(req);
+    if (isDocRoute) {
       const h = new Headers(assetResp.headers);
       h.set("Cache-Control", "no-store");
       for (const [k, v] of Object.entries(securityHeaders())) h.set(k, v);

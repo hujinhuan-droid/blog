@@ -1,0 +1,137 @@
+---
+export const prerender = false;
+
+import SiteLayout from "../../layouts/SiteLayout.astro";
+import { settings, publicPost, allTags, baseOf, initialData, env } from "../../lib/data";
+import { renderMarkdown } from "../../../src/markdown";
+import { stripMergeMarks } from "../../../src/merge";
+import { getRelatedPosts } from "../../../src/ai";
+import { escHtmlS, fmtDateS, absUrl } from "../../../src/util";
+import { parseTags } from "../../../src/db";
+
+const slug = Astro.params.slug || "";
+const req = Astro.request;
+const base = baseOf(req);
+const [cfg, row, tags] = await Promise.all([settings(), publicPost(slug), allTags()]);
+const siteTitle = cfg.site_title || "AI Agent 博客";
+
+let view: {
+  title: string;
+  description: string;
+  canonical: string;
+  headHtml: string;
+  image: string;
+  preloadImage: string;
+  initial: Record<string, unknown>;
+  content: string;
+  cover: string;
+  relatedHtml: string;
+  date: string;
+};
+
+if (!row) {
+  Astro.response.status = 404;
+  view = {
+    title: `页面不存在 - ${siteTitle}`,
+    description: "页面不存在",
+    canonical: `${base}/post/${encodeURIComponent(slug)}`,
+    headHtml: "",
+    image: "",
+    preloadImage: "",
+    initial: initialData({ settings: cfg, tags }),
+    content: "",
+    cover: "",
+    relatedHtml: "",
+    date: "",
+  };
+} else {
+  const title = `${row.title} - ${siteTitle}`;
+  const description = (row.excerpt || "").slice(0, 200) || siteTitle;
+  const body = renderMarkdown(stripMergeMarks(row.content || ""));
+  const cover = absUrl(row.cover, base) || absUrl(cfg.og_image, base) || base + "/og-default.png";
+  const firstTag = parseTags(row.tags)[0] || "";
+  const crumbs = [{ name: "首页", url: base + "/" }];
+  if (firstTag) crumbs.push({ name: firstTag, url: base + "/tag/" + encodeURIComponent(firstTag) });
+  crumbs.push({ name: row.title, url: base + "/post/" + encodeURIComponent(row.slug) });
+  const ld = (obj: unknown) => JSON.stringify(obj).replace(/</g, "\\u003c");
+  const blogLd = ld({
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: row.title,
+    description,
+    datePublished: new Date(row.created_at).toISOString(),
+    dateModified: new Date(row.updated_at).toISOString(),
+    image: cover,
+    author: { "@type": "Person", name: cfg.author_name || "hujinhuan-droid" },
+    publisher: { "@type": "Organization", name: siteTitle },
+    mainEntityOfPage: base + "/post/" + encodeURIComponent(row.slug),
+  });
+  const crumbLd = ld({
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: crumbs.map((c, i) => ({ "@type": "ListItem", position: i + 1, name: c.name, item: c.url })),
+  });
+  const headHtml = `<meta property="article:published_time" content="${new Date(row.created_at).toISOString()}" />
+<meta property="article:modified_time" content="${new Date(row.updated_at).toISOString()}" />
+<meta property="article:author" content="${escHtmlS(cfg.author_name || "hujinhuan-droid")}" />
+<meta property="article:section" content="${escHtmlS(firstTag || "博客")}" />
+<script type="application/ld+json">${blogLd}</script>
+<script type="application/ld+json">${crumbLd}</script>`;
+
+  let relatedHtml = "";
+  try {
+    const rel = await getRelatedPosts(env.DB, row.slug, 3);
+    if (rel.length) {
+      relatedHtml = `<section class="related" aria-label="相关文章">
+  <h2 class="related-title">相关文章</h2>
+  <ul class="related-list">${rel.map((r) => `<li><a class="related-item" href="/post/${encodeURIComponent(r.slug)}">${escHtmlS(r.title)}</a></li>`).join("")}</ul>
+</section>`;
+    }
+  } catch {}
+
+  const inlinePost: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(row)) if (k !== "embedding") inlinePost[k] = v;
+  view = {
+    title,
+    description,
+    canonical: base + "/post/" + encodeURIComponent(row.slug),
+    headHtml,
+    image: cover,
+    preloadImage: row.cover ? cover : "",
+    initial: initialData({ settings: cfg, tags, post: inlinePost }),
+    content: body,
+    cover: row.cover ? absUrl(row.cover, base) : "",
+    relatedHtml,
+    date: fmtDateS(row.created_at),
+  };
+}
+---
+
+<SiteLayout
+  title={view.title}
+  description={view.description}
+  canonical={view.canonical}
+  settings={cfg}
+  initial={view.initial}
+  headHtml={view.headHtml}
+  ogType={row ? "article" : "website"}
+  image={view.image}
+  rssTitle={siteTitle}
+  preloadImage={view.preloadImage}
+>
+  {row ? (
+    <div class="post-detail">
+      <div class="article-stage">
+        <div class="article-head">
+          <div class="post-submeta"><span class="post-date">{view.date}</span></div>
+          <h1>{row.title}</h1>
+        </div>
+        {view.cover && <figure class="article-cover"><img src={view.cover} alt={row.title} loading="eager" fetchpriority="high" decoding="async" /></figure>}
+        <div class="content" set:html={view.content}></div>
+      </div>
+      {view.relatedHtml && <Fragment set:html={view.relatedHtml} />}
+    </div>
+  ) : (
+    <div class="empty"><h1>页面不存在</h1><p><a href="/">返回首页</a></p></div>
+  )}
+</SiteLayout>

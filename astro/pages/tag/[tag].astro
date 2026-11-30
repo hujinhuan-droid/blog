@@ -1,0 +1,54 @@
+---
+export const prerender = false;
+
+import SiteLayout from "../../layouts/SiteLayout.astro";
+import { settings, publicPosts, allTags, baseOf, initialData } from "../../lib/data";
+import { escHtmlS, fmtDateS } from "../../../src/util";
+
+const tag = Astro.params.tag || "";
+const req = Astro.request;
+const base = baseOf(req);
+const [cfg, all, tags] = await Promise.all([settings(), publicPosts(), allTags()]);
+const posts = all.filter((p) => {
+  try {
+    return (JSON.parse(p.tags || "[]") as string[]).includes(tag);
+  } catch {
+    return false;
+  }
+});
+const siteTitle = cfg.site_title || "AI Agent 博客";
+const title = `${tag} - ${siteTitle}`;
+const description = `浏览「${tag}」分类下的全部文章，共 ${posts.length} 篇`;
+const tagUrl = base + "/tag/" + encodeURIComponent(tag);
+const ld = JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "CollectionPage",
+  name: title,
+  description,
+  url: tagUrl,
+  isPartOf: { "@type": "WebSite", name: siteTitle, url: base + "/" },
+}).replace(/</g, "\\u003c");
+const headHtml = `<script type="application/ld+json">${ld}</script>`;
+const items = posts
+  .map((p) => `<li><a href="/post/${encodeURIComponent(p.slug)}">${escHtmlS(p.title)}</a><span class="post-date">${fmtDateS(p.created_at)}</span></li>`)
+  .join("\n");
+---
+
+<SiteLayout
+  title={title}
+  description={description}
+  canonical={tagUrl}
+  settings={cfg}
+  initial={initialData({ settings: cfg, tags })}
+  headHtml={headHtml}
+  ogType="website"
+  image={cfg.og_image || ""}
+  rssTitle={siteTitle}
+>
+  <div class="tag-archive">
+    <nav class="crumbs"><a href="/">首页</a> › <span>{tag}</span></nav>
+    <h1>{tag}</h1>
+    <p class="lead">{description}</p>
+    <ul class="post-items" set:html={items || '<li class="empty">该分类下暂无文章</li>'}></ul>
+  </div>
+</SiteLayout>

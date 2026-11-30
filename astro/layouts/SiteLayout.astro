@@ -1,0 +1,140 @@
+---
+/** 前台统一文档骨架：接管原 public/index.html 与 worker 的字符串注入。
+ *  客户端脚本保持原样（渐进增强），服务端交付完整语义 HTML 与首屏数据。 */
+import { escHtmlS, absUrl, parseLinkLines } from "../../src/util";
+import { serializeInitial } from "../lib/data";
+
+export interface Props {
+  title: string;
+  description: string;
+  canonical: string;
+  settings: Record<string, string>;
+  initial: Record<string, unknown>;
+  headHtml?: string;
+  ogType?: string;
+  image?: string;
+  rssTitle?: string;
+  preloadImage?: string;
+}
+
+const {
+  title,
+  description,
+  canonical,
+  settings,
+  initial,
+  headHtml = "",
+  ogType = "website",
+  image = "",
+  rssTitle = title,
+  preloadImage = "",
+} = Astro.props;
+
+const e = (s: unknown) => escHtmlS(String(s ?? ""));
+const V = "27";
+const siteTitle = settings.site_title || "AI Agent 博客";
+const ogImage = image || absUrl(settings.og_image, canonical) || canonical.replace(/\/$/, "") + "/og-default.png";
+const brand = settings.site_logo
+  ? `<img src="${e(settings.site_logo)}" alt="" class="brand-logo" /><span>${e(siteTitle)}</span>`
+  : e(siteTitle);
+
+const social = parseLinkLines(settings.social_links).map(
+  (x) => `<a class="social-link" href="${e(x.url)}" target="_blank" rel="noopener">${e(x.label)}</a>`
+);
+const legal: string[] = [];
+const privacy = String(settings.privacy_url || "").trim();
+if (privacy && /^(https?:\/\/|\/|#)/i.test(privacy)) {
+  legal.push(`<a href="${e(privacy)}" target="_blank" rel="noopener">隐私政策</a>`);
+}
+const friends = parseLinkLines(settings.friend_links);
+if (friends.length) {
+  legal.push(`<span class="friend-links">友链：${friends.map((x) => `<a href="${e(x.url)}" target="_blank" rel="noopener">${e(x.label)}</a>`).join(" · ")}</span>`);
+}
+if (settings.beian_icp) legal.push(`<a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">${e(settings.beian_icp)}</a>`);
+if (settings.beian_gongan) legal.push(`<a href="https://www.beian.gov.cn/" target="_blank" rel="noopener">${e(settings.beian_gongan)}</a>`);
+const brandingParts: string[] = [];
+if (social.length) brandingParts.push(`<div class="branding-row social-links">${social.join("")}</div>`);
+if (legal.length) brandingParts.push(`<div class="branding-row legal-links">${legal.join(" · ")}</div>`);
+const footerExtra = brandingParts.length ? `<div class="site-branding">${brandingParts.join("")}</div>` : "";
+const customCss = settings.custom_css ? `<style data-custom-css>\n${settings.custom_css}\n</style>` : "";
+const stats = settings.stats_code || "";
+const initialScript = `window.__ASSET_V=${JSON.stringify(V)};window.__ASTRO_SSR__=true;window.__INITIAL__=${serializeInitial(initial)};`;
+
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("X-Content-Type-Options", "nosniff");
+Astro.response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+Astro.response.headers.set("X-Frame-Options", "SAMEORIGIN");
+---
+
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="alternate" type="application/rss+xml" title={rssTitle + " RSS"} href="/feed.xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta property="og:type" content={ogType} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:site_name" content={siteTitle} />
+    <meta property="og:image" content={ogImage} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImage} />
+    {preloadImage && <link rel="preload" as="image" href={preloadImage} />}
+    <link rel="preload" as="script" href={`/js/markdown.min.js?v=${V}`} />
+    <link rel="preload" as="script" href={`/js/app.min.js?v=${V}`} />
+    <link rel="preload" as="script" href={`/js/icons.min.js?v=${V}`} />
+    <link rel="stylesheet" href={`/css/style.min.css?v=${V}`} />
+    <link rel="stylesheet" href={`/css/depth.min.css?v=${V}`} />
+    <link rel="stylesheet" href={`/vendor/highlightjs/atom-one-dark.min.css?v=${V}`} />
+    {customCss && <Fragment set:html={customCss} />}
+    {headHtml && <Fragment set:html={headHtml} />}
+    {settings.extra_head && <Fragment set:html={settings.extra_head} />}
+    <script set:html={initialScript}></script>
+  </head>
+  <body>
+    <div class="bg-fx" aria-hidden="true"><span class="bg-glow"></span><span class="bg-grid"></span></div>
+    <header class="topbar">
+      <div class="wrap">
+        <a class="brand" href="/"><Fragment set:html={brand} /></a>
+        <button class="nav-toggle" id="navToggle" aria-label="展开菜单"><i data-lucide="menu"></i></button>
+        <nav class="nav" id="nav"></nav>
+      </div>
+    </header>
+    <main id="app" class="container">
+      <slot />
+    </main>
+    <footer class="footer">
+      <div class="wrap">
+        <div class="site-stats" id="site-stats"></div>
+        <div class="copyright">© {siteTitle} · Powered by Cloudflare (Pages / Workers / D1 / R2)</div>
+        <Fragment set:html={footerExtra} />
+      </div>
+    </footer>
+    <script src={`/js/icons.min.js?v=${V}`}></script>
+    <script is:inline>
+      (function () {
+        var refresh = function () { if (window.lucide) window.lucide.createIcons(); };
+        refresh();
+        var pending = false;
+        var io = new MutationObserver(function () {
+          if (pending) return;
+          pending = true;
+          requestAnimationFrame(function () { pending = false; refresh(); });
+        });
+        io.observe(document.body, { childList: true, subtree: true });
+        window.addEventListener("hashchange", refresh);
+      })();
+    </script>
+    <script src={`/js/markdown.min.js?v=${V}`}></script>
+    <script src={`/js/app.min.js?v=${V}`}></script>
+    {stats && <Fragment set:html={stats} />}
+  </body>
+</html>
