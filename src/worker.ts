@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
+import { apiApp } from "./api";
 import {
   AuthEnv,
   currentUser,
@@ -9,8 +10,6 @@ import {
   ensureAdminAccount,
   changePassword,
   startSession,
-  clearSessionCookie,
-  parseCookies,
 } from "./auth";
 import {
   DB,
@@ -74,9 +73,7 @@ import {
   consumeBackupCode, newChallenge,
 } from "./totp";
 
-let schema2faReady = false;
-
-interface Env extends AuthEnv {
+export interface Env extends AuthEnv {
   DB: DB;
   BUCKET: R2Bucket;
   AI: any;
@@ -145,24 +142,13 @@ async function fireWebhooks(env: Env, post: any): Promise<void> {
   );
 }
 
-async function handleApi(req: Request, env: Env, path: string[], method: string): Promise<Response> {
-  const user = await currentUser(req, env);
-  const seg = path; // ['api', ...]
+export async function handleApi(req: Request, env: Env, path: string[], method: string, preUser?: any): Promise<Response> {
+    // Hono 已在中间件中解析过用户时直接复用，避免重复查库；直调时保持原行为。
+    const user = preUser !== undefined ? preUser : await currentUser(req, env);
+    const seg = path; // ['api', ...]
 
-  // 健康检查
-  if (method === "GET" && seg.length === 2 && seg[1] === "health") {
-    return json({ ok: true });
-  }
-
-  // 站点设置（公开读取，供读者端渲染）
-  if (method === "GET" && seg.length === 2 && seg[1] === "settings") {
-    return json(await getSettings(env.DB), 200, anonCache(user, 60));
-  }
-
-  // 标签云（公开读取；管理员可见全部文章标签，读者仅公开）
-  if (method === "GET" && seg.length === 2 && seg[1] === "tags") {
-    return json(await listTags(env.DB, { admin: isAdmin(user) }), 200, anonCache(user, 60));
-  }
+  // 注：health / settings(GET) / tags(GET) / auth.me / auth.logout 已迁至 Hono 显式路由，
+  // 由 apiApp 先行匹配；此处保留同名分支作为直调 handleApi 时的兼容兜底。
 
   // 站点设置（管理员写入，白名单校验）
   if (method === "PUT" && seg.length === 2 && seg[1] === "settings") {
@@ -783,18 +769,6 @@ async function handleApi(req: Request, env: Env, path: string[], method: string)
     await env.DB.prepare("UPDATE users SET totp_enabled = 0, totp_secret = NULL, totp_backups = '[]' WHERE id = ?").bind(user!.id).run();
     await logAudit(env.DB, { actor: user!.username, action: "2fa_disable", target: "totp" });
     return json({ ok: true });
-  }
-
-  // 当前用户
-  if (method === "GET" && seg.length === 3 && seg[1] === "auth" && seg[2] === "me") {
-    return json({ user: user ? { id: user.id, username: user.username, avatar: user.avatar, role: user.role } : null });
-  }
-
-  // 登出
-  if (method === "POST" && seg.length === 3 && seg[1] === "auth" && seg[2] === "logout") {
-    const token = parseCookies(req)["sid"];
-    if (token) await env.DB.prepare("DELETE FROM sessions WHERE token = ?").bind(token).run();
-    return json({ ok: true }, 200, { "set-cookie": clearSessionCookie() });
   }
 
   // 修改密码（需管理员登录）
@@ -1768,57 +1742,9 @@ export default {
     if (path[0] === "sitemap.xml") return await cachedResponse(req, "/sitemap.xml", 300, () => handleSitemap(env, req));
     if (path[0] === "feed.xml") return await cachedResponse(req, url.search ? "/feed.xml" + url.search : "/feed.xml", 300, () => handleFeed(env, req));
 
-    if (path[0] === "api") {
-      // 兜底：两步验证表/列（幂等）。迁移已 apply 时跳过检测，避免每请求重复 PRAGMA。
-      if (!schema2faReady) {
-        try {
-          const cols = await env.DB.prepare("PRAGMA table_info(users)").all() as any;
-          const names = new Set((cols.results || []).map((c: any) => String(c.name)));
-          if (!names.has("totp_secret")) await env.DB.exec("ALTER TABLE users ADD COLUMN totp_secret TEXT");
-          if (!names.has("totp_enabled")) await env.DB.exec("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0");
-          if (!names.has("totp_backups")) await env.DB.exec("ALTER TABLE users ADD COLUMN totp_backups TEXT NOT NULL DEFAULT '[]'");
-          await env.DB.exec("CREATE TABLE IF NOT EXISTS login_2fa_challenges (challenge TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS idx_2fa_exp ON login_2fa_challenges (expires_at);");
-          schema2faReady = true;
-        } catch {}
-      }
-      // 兜底建表（幂等）：确保每日访问量表 / 登录失败锁定表存在，避免迁移未 apply 时接口失败
-      try {
-        await env.DB.exec("CREATE TABLE IF NOT EXISTS views_daily (day TEXT PRIMARY KEY, views INTEGER NOT NULL DEFAULT 0)");
-      } catch {}
-      try {
-        await env.DB.exec("CREATE TABLE IF NOT EXISTS login_attempts (key TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0, locked_until INTEGER)");
-      } catch {}
-      // v3.1 后台增强表：版本历史 / 搜索日志 / 标签别名（与 0013 迁移等价，幂等）
-      try {
-        await env.DB.exec(
-          "CREATE TABLE IF NOT EXISTS post_revisions (id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', excerpt TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]', status TEXT, actor TEXT, note TEXT, created_at INTEGER NOT NULL);" +
-          "CREATE INDEX IF NOT EXISTS idx_rev_post ON post_revisions (post_id, created_at DESC);" +
-          "CREATE TABLE IF NOT EXISTS search_log (id INTEGER PRIMARY KEY AUTOINCREMENT, keyword TEXT NOT NULL, hits INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);" +
-          "CREATE INDEX IF NOT EXISTS idx_search_kw ON search_log (keyword, created_at DESC);" +
-          "CREATE TABLE IF NOT EXISTS tag_aliases (alias TEXT PRIMARY KEY, target TEXT NOT NULL, created_at INTEGER NOT NULL);"
-        );
-      } catch {}
-      // v3.3 访问明细（与 0014 迁移等价，幂等）：支撑后台按设备/来源/落地页筛选趋势
-      try {
-        await env.DB.exec(
-          "CREATE TABLE IF NOT EXISTS visit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, ts INTEGER NOT NULL, slug TEXT NOT NULL DEFAULT '', path TEXT NOT NULL DEFAULT '', device TEXT NOT NULL DEFAULT 'desktop', source TEXT NOT NULL DEFAULT 'direct', referer TEXT NOT NULL DEFAULT '', visitor TEXT NOT NULL DEFAULT '');" +
-          "CREATE INDEX IF NOT EXISTS idx_visit_day ON visit_log (day);" +
-          "CREATE INDEX IF NOT EXISTS idx_visit_ts ON visit_log (ts DESC);" +
-          "CREATE INDEX IF NOT EXISTS idx_visit_slug ON visit_log (slug, day);"
-        );
-      } catch {}
-      try {
-        const resp = await handleApi(req, env, path, req.method);
-        // 边缘缓存失效：任何成功的写操作（发布/删除/设置/标签/导入）都可能改变公开内容，
-        // 统一 purge feed/sitemap/robots + 爬虫 SSR 缓存。宁可多失效，不可让缓存陈旧。
-        if (req.method !== "GET" && resp.status < 400) {
-          await purgeEdgeCache(req);
-        }
-        return resp;
-      } catch (e: any) {
-        return json({ error: e.message || "服务器错误" }, 500);
-      }
-    }
+    // API 请求统一交给 Hono：建表兜底 / 用户解析 / 写后失效 / 错误兜底均为其中间件，
+    // 业务路由未迁移部分由 apiApp 的兼容兜底转交 handleApi（接口契约不变）。
+    if (path[0] === "api") return apiApp.fetch(req, env);
 
     // 维护模式：非管理员访问内容页（爬虫与真人一致） → 返回维护页（含管理员登录框）
     const user = await currentUser(req, env);
