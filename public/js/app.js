@@ -787,11 +787,14 @@ function renderNav() {
     // 手机端点菜单项后自动收起下拉
     link.onclick = () => document.querySelector(".topbar")?.classList.remove("open");
     menu.appendChild(link);
-    // 在「文章」(#/) 之后插入「AI 漫剧」文字入口：像顶部导航一样，点一下进入独立页面
+    // 在「文章」(#/) 之后插入独立子页面入口：AI 漫剧模板 + 睡前故事（点一下进入，不经过 SPA 路由）
     if (m.hash === "#/" || m.key === "m_posts") {
       const aimanju = el(`<a class="menu-link" href="ai-manju.html">AI模板</a>`);
       aimanju.onclick = () => document.querySelector(".topbar")?.classList.remove("open");
       menu.appendChild(aimanju);
+      const bedtime = el(`<a class="menu-link" href="bedtime-stories.html">睡前故事</a>`);
+      bedtime.onclick = () => document.querySelector(".topbar")?.classList.remove("open");
+      menu.appendChild(bedtime);
     }
   }
   // 当前路由高亮：「文章」涵盖首页与文章详情
@@ -905,6 +908,9 @@ async function renderHome() {
               <span><b>${tagCount}</b> ${t("stat_tags")}</span>
               <span class="dot">·</span>
               <span><b>${days}</b> ${t("stat_days")}</span>
+            </div>
+            <div style="margin-top:20px;display:flex;gap:10px;flex-wrap:wrap">
+              <a class="btn btn-primary" href="bedtime-stories.html">睡前故事 · 哄睡儿歌</a>
             </div>
           </div>
           <!-- 3D 舞台：纯装饰的卡片栈，跟随指针轻微转动 -->
@@ -1086,6 +1092,21 @@ function renderHomeBody() {
   }
 }
 
+// 合集文章解析：正文首行 <!--COLLECTION:[id,...]-->，每篇原文之间 <!--PAGEBREAK-->
+function parseCollection(raw) {
+  const src = String(raw || "");
+  const m = src.match(/^<!--COLLECTION:(\[[^\]]*\])-->\s*/);
+  if (!m) return null;
+  let ids = [];
+  try { ids = JSON.parse(m[1]).filter((n) => Number.isFinite(n)); } catch {}
+  const pages = src
+    .slice(m[0].length)
+    .split(/<!--PAGEBREAK-->/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return pages.length > 1 ? { ids, pages } : null;
+}
+
 async function renderPost(slug) {
   const app = document.getElementById("app");
   // Islands：首屏直达文章页时，Worker 已把正文内联进 window.__INITIAL__.post。
@@ -1109,6 +1130,8 @@ async function renderPost(slug) {
   applyPostSeo(p);
   const cat = parseTags(p.tags)[0] || "";
   const read = calcReadTime(p);
+  const collection = parseCollection(p.content);
+  const pageCount = collection ? collection.pages.length : 1;
   const detail = el(`<div class="post-detail"></div>`);
   // 封面：有 cover 时渲染可视差的 3D 画框（无 cover 则整篇纯排版，不加装饰）
   const coverHtml = p.cover
@@ -1138,7 +1161,12 @@ async function renderPost(slug) {
       </header>
       <details class="toc-inline" id="tocInline" hidden></details>
       ${coverHtml}
-      <div class="content" id="postContent">${renderMarkdown(p.content, { toc: false })}</div>
+      <div class="content" id="postContent">${renderMarkdown(collection ? collection.pages[0] : p.content, { toc: false })}</div>
+      ${collection ? `<nav class="article-pager" id="articlePager" aria-label="合集翻页">
+        <button type="button" class="btn btn-sm" id="apPrev" disabled>← 上一页</button>
+        <span class="article-pager-info">第 <b id="apCur">1</b> / ${pageCount} 页</span>
+        <button type="button" class="btn btn-sm" id="apNext">下一页 →</button>
+      </nav>` : ""}
       ${aiNotesHtml(p.ai_notes)}
       ${tagsHtml(p)}
       ${articleEndCardHtml(p)}
@@ -1153,6 +1181,27 @@ async function renderPost(slug) {
   if (firstH1 && firstH1.textContent.trim() === String(p.title || "").trim()) firstH1.remove();
   window.highlightCode(detail);
   buildArticleNav(detail, p);
+  if (collection) {
+    const bodyEl = detail.querySelector("#postContent");
+    const prevBtn = detail.querySelector("#apPrev");
+    const nextBtn = detail.querySelector("#apNext");
+    const curEl = detail.querySelector("#apCur");
+    let cur = 1;
+    const goPage = (n) => {
+      if (n < 1 || n > pageCount) return;
+      cur = n;
+      if (bodyEl) bodyEl.innerHTML = renderMarkdown(collection.pages[cur - 1], { toc: false });
+      if (curEl) curEl.textContent = String(cur);
+      if (prevBtn) prevBtn.disabled = cur === 1;
+      if (nextBtn) nextBtn.disabled = cur === pageCount;
+      window.highlightCode(detail);
+      buildArticleNav(detail, p);
+      const head = detail.querySelector(".article-head");
+      if (head) head.scrollIntoView({ behavior: MOTION.animate ? "smooth" : "auto", block: "start" });
+    };
+    if (prevBtn) prevBtn.onclick = () => goPage(cur - 1);
+    if (nextBtn) nextBtn.onclick = () => goPage(cur + 1);
+  }
   bindRailShare(detail, p);
   bindCoverDepth(detail);
   reportView(p.slug);

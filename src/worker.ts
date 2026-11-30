@@ -68,6 +68,7 @@ import {
   type AiAction,
 } from "./ai";
 import { cachedResponse, purgeEdgeCache, purgeKey, cacheStats } from "./cache";
+import { buildMergedContent, COLLECTION_MARK } from "./merge";
 import {
   generateSecret, verifyTotp, otpauthUrl, generateBackupCodes, hashBackupCode,
   consumeBackupCode, newChallenge,
@@ -225,6 +226,99 @@ async function handleApi(req: Request, env: Env, path: string[], method: string)
     await setSettings(env.DB, clean);
     await logAudit(env.DB, { actor: user ? user.username : "admin", action: "settings_update", target: Object.keys(clean).join(",") });
     return json({ ok: true });
+  }
+
+  // ── 同类文章合并（管理员）：原文章保留，生成一篇带翻页标记的合集新文 ──
+  const loadMergeSources = async (ids: any): Promise<{ sources: any[]; error?: string }> => {
+    if (!Array.isArray(ids) || ids.length < 2) return { sources: [], error: "至少选择 2 篇文章" };
+    if (ids.length > 50) return { sources: [], error: "单次最多合并 50 篇" };
+    const clean = Array.from(new Set(ids.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0)));
+    if (clean.length < 2) return { sources: [], error: "至少选择 2 篇有效文章" };
+    const sources: any[] = [];
+    for (const id of clean) {
+      const row = await getPostById(env.DB, id);
+      // 合集新文不再作为合并源，避免「合集的合集」嵌套
+      if (row && row.deleted_at == null && !String(row.content || "").startsWith(COLLECTION_MARK)) sources.push(row);
+    }
+    if (sources.length < 2) return { sources: [], error: "有效文章不足 2 篇" };
+    return { sources };
+  };
+
+  // GET /api/merge/candidates?tag=xxx  列出该标签下的文章
+  if (method === "GET" && seg.length === 3 && seg[1] === "merge" && seg[2] === "candidates") {
+    if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
+    const tag = (new URL(req.url).searchParams.get("tag") || "").trim();
+    if (!tag) return json({ error: "请选择标签" }, 400);
+    const rows = await listPosts(env.DB, { admin: true });
+    const list = rows
+      .filter((p) => parseTags(p.tags).includes(tag) && !String(p.content || "").startsWith(COLLECTION_MARK))
+      .map((p) => ({
+        id: p.id,
+        title: p.title,
+        slug: p.slug,
+        status: p.status,
+        visibility: p.visibility,
+        updated_at: p.updated_at,
+        chars: String(p.content || "").length,
+      }));
+    return json({ tag, list });
+  }
+
+  // POST /api/merge/preview  预览合并结果，不写库
+  if (method === "POST" && seg.length === 3 && seg[1] === "merge" && seg[2] === "preview") {
+    if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
+    const body = await readJson(req);
+    const { sources, error } = await loadMergeSources(body?.ids);
+    if (error) return json({ error }, 400);
+    const tag = String(body?.tag || parseTags(sources[0].tags)[0] || "文章").trim() || "文章";
+    const built = buildMergedContent(sources);
+    return json({
+      title: String(body?.title || `${tag}文章合集（${sources.length} 篇）`).trim(),
+      tag,
+      count: sources.length,
+      pageCount: built.pageCount,
+      chars: built.chars,
+      pages: sources.map((p: any) => ({ id: p.id, title: p.title })),
+      contentPreview: built.content.slice(0, 2000),
+    });
+  }
+
+  // POST /api/merge/publish  生成合集新文并发布
+  if (method === "POST" && seg.length === 3 && seg[1] === "merge" && seg[2] === "publish") {
+    if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
+    const body = await readJson(req);
+    const { sources, error } = await loadMergeSources(body?.ids);
+    if (error) return json({ error }, 400);
+    const tag = String(body?.tag || parseTags(sources[0].tags)[0] || "文章").trim() || "文章";
+    const title = String(body?.title || `${tag}文章合集（${sources.length} 篇）`).trim();
+    if (!title) return json({ error: "标题不能为空" }, 400);
+    const built = buildMergedContent(sources);
+    const tags = String(body?.tags || tag).trim() || tag;
+    const visibility = String(body?.visibility || "public") === "private" ? "private" : "public";
+    const emb = await embedText(env, title + "\n" + built.content.slice(0, 6000));
+    const row = await createPost(env.DB, {
+      title,
+      content: built.content,
+      excerpt: String(body?.excerpt || `${tag}专题合集：收录 ${sources.length} 篇文章，共 ${built.chars} 字。`).trim().slice(0, 200),
+      visibility,
+      status: "published",
+      author_id: user!.id,
+      tags,
+      embedding: emb || undefined,
+    });
+    if (emb && (row as any)?.slug) {
+      await upsertVector(env, (row as any).slug, emb, { title: row.title, tags: row.tags, cover: row.cover });
+    }
+    await submitIndexNow(env, [`https://${SITE_HOST}/post/${(row as any).slug}`]);
+    await fireWebhooks(env, row);
+    await logAudit(env.DB, {
+      actor: user!.username,
+      action: "post_merge",
+      target: `#${(row as any).id} ${title}`,
+      detail: `来源 #${sources.map((p: any) => p.id).join(",#")}`,
+    });
+    await purgeEdgeCache(req);
+    return json({ ...row, pageCount: built.pageCount, sourceCount: sources.length }, 201);
   }
 
   // 文章列表

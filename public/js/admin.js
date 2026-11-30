@@ -359,6 +359,7 @@ function setAdminActive() {
   const hash = location.hash || "#/admin";
   const map = [
     [/^#\/admin\/(edit|new)/, "posts"],
+    [/^#\/admin\/merge/, "posts"],
     [/^#\/admin\/posts/, "posts"],
     [/^#\/admin\/drill/, "posts"],
     [/^#\/admin\/comments/, "comments"],
@@ -453,6 +454,10 @@ function renderAdminInner() {
   }
   if (hash.startsWith("#/admin/media")) {
     renderMediaPage();
+    return;
+  }
+  if (hash.startsWith("#/admin/merge")) {
+    renderMerge();
     return;
   }
   if (hash.startsWith("#/admin/posts")) {
@@ -735,6 +740,7 @@ async function renderPostsTable() {
   const tbar = el(`<div class="posts-toolbar"></div>`);
   tbar.innerHTML = `
     <button class="btn" id="reindex"><i data-lucide="brain"></i> 重建搜索索引</button>
+    <button class="btn" id="merge-similar"><i data-lucide="tags"></i> 合并同类文章</button>
     <button class="btn" id="batch-notes" disabled><i data-lucide="bot"></i> 批量 AI 备注</button>
     <button class="btn" id="batch-tags" disabled><i data-lucide="tags"></i> 批量 AI 分类</button>
     <div class="bulk-bar" id="bulkBar" style="display:none">
@@ -787,6 +793,8 @@ async function renderPostsTable() {
   const batchBtn = document.getElementById("batch-notes");
   const batchTagsBtn = document.getElementById("batch-tags");
   const reindexBtn = document.getElementById("reindex");
+  const mergeBtn = document.getElementById("merge-similar");
+  if (mergeBtn) mergeBtn.onclick = () => { location.hash = "#/admin/merge"; };
   const selAll = document.getElementById("sel-all");
   const updateBatchBtn = () => {
     const n = app.querySelectorAll(".row-sel:checked").length;
@@ -3888,4 +3896,148 @@ async function render2FA() {
     };
   };
   paint();
+}
+
+/* ── 同类文章合并：预览 → 人工确认 → 发布合集 ───────────────────────── */
+async function renderMerge() {
+  const app = adminMain();
+  setTitle("合并同类文章");
+  app.innerHTML = adminSkeleton();
+
+  let tagList = [];
+  try {
+    const res = await api("/admin/tags");
+    const j = await res.json().catch(() => ({}));
+    tagList = (j.tags || [])
+      .map((x) => ({ tag: x.tag || x.name, count: Number(x.count) || 0 }))
+      .filter((x) => x.tag && x.count >= 2);
+  } catch {}
+
+  const wrap = plusShell(
+    "合并同类文章",
+    "按标签挑选文章合成一篇可翻页的合集新文，原文章全部保留",
+    `<section class="plus-card" style="padding:18px;margin-bottom:16px">
+      <div class="form-row"><label>选择标签</label>
+        <select class="plus-input" id="mergeTag">${
+          tagList.map((x) => `<option value="${escHtml(x.tag)}">${escHtml(x.tag)}（${x.count} 篇）</option>`).join("") || `<option value="">暂无可选标签</option>`
+        }</select>
+      </div>
+      <div id="mergeCandidates" style="margin-top:14px">${plusEmpty("选择标签后列出该标签下的文章")}</div>
+    </section>
+    <section class="plus-card" style="padding:18px">
+      <div class="form-row"><label>合集标题</label><input class="plus-input" id="mergeTitle" placeholder="例如：AI 工具文章合集" /></div>
+      <div class="form-row"><label>摘要</label><input class="plus-input" id="mergeExcerpt" placeholder="留空则自动生成" /></div>
+      <div class="twofa-field">
+        <button class="btn" id="mergePreview">预览合并结果</button>
+        <button class="btn btn-primary" id="mergePublish">确认发布</button>
+      </div>
+      <div id="mergeResult" style="margin-top:14px"></div>
+    </section>`
+  );
+  app.innerHTML = "";
+  app.appendChild(wrap);
+  const actions = wrap.querySelector("#plusActions");
+  if (actions) actions.innerHTML = `<a class="btn" href="#/admin/posts">← 返回文章管理</a>`;
+
+  const tagSel = wrap.querySelector("#mergeTag");
+  const candBox = wrap.querySelector("#mergeCandidates");
+  const titleInput = wrap.querySelector("#mergeTitle");
+  const excerptInput = wrap.querySelector("#mergeExcerpt");
+  const resultBox = wrap.querySelector("#mergeResult");
+  const previewBtn = wrap.querySelector("#mergePreview");
+  const publishBtn = wrap.querySelector("#mergePublish");
+  const selectedIds = () => [...wrap.querySelectorAll(".merge-cb:checked")].map((cb) => Number(cb.dataset.id));
+  const refreshTitle = () => {
+    if (titleInput.dataset.touched) return;
+    titleInput.value = `${tagSel.value}文章合集（${selectedIds().length} 篇）`;
+  };
+  titleInput.oninput = () => { titleInput.dataset.touched = "1"; };
+
+  const loadCandidates = async () => {
+    const tag = tagSel.value;
+    if (!tag) return;
+    candBox.innerHTML = plusEmpty("加载中…");
+    resultBox.innerHTML = "";
+    try {
+      const res = await api("/merge/candidates?tag=" + encodeURIComponent(tag));
+      const j = await res.json().catch(() => ({}));
+      const list = j.list || [];
+      if (!list.length) {
+        candBox.innerHTML = plusEmpty("该标签下没有文章");
+        return;
+      }
+      candBox.innerHTML =
+        `<div class="admin-toolbar"><span>共 ${list.length} 篇，勾选至少 2 篇</span><button class="btn btn-sm" id="mergeSelAll">全选 / 反选</button></div>` +
+        list
+          .map(
+            (p) => `<label class="merge-row"><input type="checkbox" class="merge-cb" data-id="${p.id}" checked />
+              <span class="merge-row-title">${escHtml(p.title)}</span>
+              <span class="plus-muted">${p.status === "published" ? "已发布" : "草稿"} · ${Number(p.chars) || 0} 字</span></label>`
+          )
+          .join("");
+      const selAll = wrap.querySelector("#mergeSelAll");
+      if (selAll) selAll.onclick = () => {
+        const boxes = [...wrap.querySelectorAll(".merge-cb")];
+        const all = boxes.every((b) => b.checked);
+        boxes.forEach((b) => { b.checked = !all; });
+        refreshTitle();
+      };
+      wrap.querySelectorAll(".merge-cb").forEach((cb) => { cb.onchange = refreshTitle; });
+      refreshTitle();
+    } catch {
+      candBox.innerHTML = plusEmpty("加载失败，请重试");
+    }
+  };
+  tagSel.onchange = loadCandidates;
+  if (tagSel.value) loadCandidates();
+
+  previewBtn.onclick = async () => {
+    const ids = selectedIds();
+    if (ids.length < 2) return toast("至少勾选 2 篇文章");
+    previewBtn.disabled = true;
+    const old = previewBtn.textContent;
+    previewBtn.textContent = "预览中…";
+    try {
+      const res = await api("/merge/preview", {
+        method: "POST",
+        body: JSON.stringify({ ids, tag: tagSel.value, title: titleInput.value.trim() }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) return toast(j.error || "预览失败");
+      resultBox.innerHTML = `<div class="ai-result-head">预览：${escHtml(j.title)}</div>
+        <div class="plus-muted">共 ${j.count} 篇 · ${j.pageCount} 页 · 约 ${j.chars} 字（阅读时每篇原文为一页）</div>
+        <ol class="merge-pages">${(j.pages || []).map((p) => `<li>${escHtml(p.title)}</li>`).join("")}</ol>`;
+    } catch {
+      toast("请求异常");
+    } finally {
+      previewBtn.disabled = false;
+      previewBtn.textContent = old;
+    }
+  };
+
+  publishBtn.onclick = async () => {
+    const ids = selectedIds();
+    if (ids.length < 2) return toast("至少勾选 2 篇文章");
+    const title = titleInput.value.trim();
+    if (!title) return toast("请填写合集标题");
+    if (!confirm(`将生成新文章《${title}》（${ids.length} 篇，阅读时按篇翻页），原文章保留不变。确认发布？`)) return;
+    publishBtn.disabled = true;
+    const old = publishBtn.textContent;
+    publishBtn.textContent = "发布中…";
+    try {
+      const res = await api("/merge/publish", {
+        method: "POST",
+        body: JSON.stringify({ ids, tag: tagSel.value, title, excerpt: excerptInput.value.trim(), tags: tagSel.value }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) return toast(j.error || "发布失败");
+      toast(`已发布《${j.title}》，共 ${j.pageCount} 页`);
+      location.hash = "#/admin/posts";
+    } catch {
+      toast("请求异常");
+    } finally {
+      publishBtn.disabled = false;
+      publishBtn.textContent = old;
+    }
+  };
 }

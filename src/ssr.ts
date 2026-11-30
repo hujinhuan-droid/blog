@@ -3,6 +3,7 @@ import type { Env } from "./worker";
 import { listPosts, getPostBySlug, getSettings, parseTags } from "./db";
 import { getRelatedPosts } from "./ai";
 import { escHtmlS, absUrl, fmtDateS, cacheControlHeader, securityHeaders, parseLinkLines, escXml } from "./util";
+import { stripMergeMarks } from "./merge";
 
 // 轻量 Markdown → HTML（服务端渲染用，对齐前端 markdown.js 的子集，供爬虫与分享卡片抓取正文）
 function inlineMdS(text: string): string {
@@ -260,7 +261,7 @@ export async function prerenderPost(env: Env, slug: string, req: Request): Promi
   const siteTitle = settings.site_title || "AI Agent 博客";
   const title = `${row.title} - ${siteTitle}`;
   const description = (row.excerpt || "").slice(0, 200) || siteTitle;
-  const content = renderMarkdownSsr(row.content || "");
+  const content = renderMarkdownSsr(stripMergeMarks(row.content || ""));
   const cover = absUrl(row.cover, base) || absUrl(settings.og_image, base) || base + "/og-default.png";
   const firstTag = (parseTags(row.tags)[0]) || "";
   const bcCrumbs = [{ name: "首页", url: base + "/" }];
