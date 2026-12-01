@@ -868,8 +868,45 @@ let homeAll = [];
 let homePage = 1;
 let homeSort = ""; // "" = 默认(全部/最新) | "views" = 最多观看 | "comments" = 最多互动
 
+// ─────────────────────────────────────────────────────────────────────────────
+// R28 真 hydration：判断当前首屏是否为 Astro 直出、可安全跳过 DOM 重建。
+// 条件：SSR 标记存在 + 简体中文（服务端只渲染 zh，其它语言偏好需客户端重绘）+ 首屏直达 + 未被消费。
+// 命中后只恢复运行时状态与绑定事件，不重写 innerHTML，从而保留服务端直出的 LCP DOM。
+// ─────────────────────────────────────────────────────────────────────────────
+let SSR_HYRATED = false;
+function ssrCanHydrate(kind) {
+  if (SSR_HYRATED) return false;                       // 首屏只 hydrate 一次
+  if (!window.__ASTRO_SSR__) return false;              // 非 Astro 直出（SPA 跳转 / 降级兜底）
+  if (LANG !== "zh") return false;                      // 服务端只渲染简体，其它语言需重绘
+  if (location.hash && location.hash !== "#/") return false; // 带 hash 直达交给 SPA 路由
+  const app = document.getElementById("app");
+  if (!app || !app.firstElementChild) return false;     // 直出 DOM 不存在
+  const mark = app.getAttribute("data-ssr-view");
+  return mark === kind;                                 // 视图类型必须匹配（home / post / tag）
+}
+
 async function renderHome() {
   const app = document.getElementById("app");
+  // R28：首屏命中 Astro 直出时，恢复列表状态后仅补绑定，跳过整段 innerHTML 重建。
+  if (ssrCanHydrate("home")) {
+    SSR_HYRATED = true;
+    app.setAttribute("data-ssr-view", "hydrated");
+    const inline2 = window.__INITIAL__ || {};
+    if (!homeAll.length && inline2.posts) homeAll = inline2.posts;
+    applySeo(SITE_SETTINGS);
+    bindPostCards(app);
+    bindCatFilter();
+    const pagerEl = document.querySelector(".pager");
+    if (pagerEl) {
+      const info = pagerEl.querySelector(".pager-of");
+      // 从「第 1 / 14 页」输入框与总页数推导 pageCount（输入框 value 是当前页，总数在 aria/文本里）
+      const m = String(info && info.textContent || "").match(/(\d+)\s*\/\s*(\d+)/);
+      bindHomePager(m ? Math.max(1, Number(m[2])) : 1);
+    }
+    bindDepth();
+    bindRise(document.getElementById("homeSide"));
+    return;
+  }
   app.innerHTML = `<div class="empty">${t("loading")}</div>`;
   // 回到首页时重置为站点级 OG（避免停留在上一篇文章的 article 元信息）
   applySeo(SITE_SETTINGS);
@@ -993,6 +1030,21 @@ function renderHomeSide() {
     </div>` : ""}`;
 }
 
+// 首页排序筛选（全部 / 最多观看 / 最多互动）——仅绑定，供 SSR hydration 与 SPA 重绘共用
+function bindCatFilter() {
+  const box = document.getElementById("catFilter");
+  if (!box) return;
+  box.querySelectorAll(".cat-chip").forEach((b) => {
+    b.onclick = () => {
+      homeSort = b.dataset.sort || "";
+      homePage = 1;
+      renderCatFilter();
+      renderHomeBody();
+      window.scrollTo(0, 0);
+    };
+  });
+}
+
 // 渲染首页排序筛选：全部 / 最多观看(按浏览) / 最多互动(按评论数)
 function renderCatFilter() {
   const box = document.getElementById("catFilter");
@@ -1005,15 +1057,7 @@ function renderCatFilter() {
   box.innerHTML = sorts
     .map((s) => `<button type="button" class="cat-chip${s.key === homeSort ? " active" : ""}" data-sort="${escHtml(s.key)}">${escHtml(s.label)}</button>`)
     .join("");
-  box.querySelectorAll(".cat-chip").forEach((b) => {
-    b.onclick = () => {
-      homeSort = b.dataset.sort || "";
-      homePage = 1;
-      renderCatFilter();
-      renderHomeBody();
-      window.scrollTo(0, 0);
-    };
-  });
+  bindCatFilter();
 }
 
 // 渲染首页主体：精选大卡（仅「全部」第 1 页）+ 两列网格 + 分页
@@ -1061,34 +1105,39 @@ function renderHomeBody() {
       <button class="btn btn-sm" id="pg-jump-btn">${t("pager_jump")}</button>
       <button class="btn btn-sm" id="pg-next" ${homePage >= pageCount ? "disabled" : ""}>${t("next")}</button>`;
     body.appendChild(pager);
-    const prev = document.getElementById("pg-prev");
-    const next = document.getElementById("pg-next");
-    if (prev) prev.onclick = () => { homePage--; renderHomeBody(); window.scrollTo(0, 0); };
-    if (next) next.onclick = () => { homePage++; renderHomeBody(); window.scrollTo(0, 0); };
-    const jumpInput = document.getElementById("pg-jump-input");
-    const jumpBtn = document.getElementById("pg-jump-btn");
-    const jump = () => {
-      if (!jumpInput) return;
-      const raw = String(jumpInput.value || "").trim();
-      if (!/^\d+$/.test(raw)) {
-        jumpInput.value = String(homePage);
-        toast(t("pager_jump_invalid"));
-        return;
-      }
-      const n = Math.min(pageCount, Math.max(1, Number(raw)));
-      if (n === homePage) { jumpInput.value = String(n); return; }
-      homePage = n;
-      renderHomeBody();
-      window.scrollTo(0, 0);
-    };
-    if (jumpBtn) jumpBtn.onclick = jump;
-    if (jumpInput) {
-      jumpInput.onfocus = () => jumpInput.select();
-      jumpInput.onkeydown = (e) => {
-        if (e.key === "Enter") { e.preventDefault(); jump(); }
-        else if (e.key === "Escape") { jumpInput.value = String(homePage); jumpInput.blur(); }
-      };
+    bindHomePager(pageCount);
+  }
+}
+
+// 首页分页事件绑定（上一页/下一页/输入跳页）——供 SSR hydration 与 renderHomeBody 共用
+function bindHomePager(pageCount) {
+  const prev = document.getElementById("pg-prev");
+  const next = document.getElementById("pg-next");
+  if (prev) prev.onclick = () => { homePage--; renderHomeBody(); window.scrollTo(0, 0); };
+  if (next) next.onclick = () => { homePage++; renderHomeBody(); window.scrollTo(0, 0); };
+  const jumpInput = document.getElementById("pg-jump-input");
+  const jumpBtn = document.getElementById("pg-jump-btn");
+  const jump = () => {
+    if (!jumpInput) return;
+    const raw = String(jumpInput.value || "").trim();
+    if (!/^\d+$/.test(raw)) {
+      jumpInput.value = String(homePage);
+      toast(t("pager_jump_invalid"));
+      return;
     }
+    const n = Math.min(pageCount, Math.max(1, Number(raw)));
+    if (n === homePage) { jumpInput.value = String(n); return; }
+    homePage = n;
+    renderHomeBody();
+    window.scrollTo(0, 0);
+  };
+  if (jumpBtn) jumpBtn.onclick = jump;
+  if (jumpInput) {
+    jumpInput.onfocus = () => jumpInput.select();
+    jumpInput.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); jump(); }
+      else if (e.key === "Escape") { jumpInput.value = String(homePage); jumpInput.blur(); }
+    };
   }
 }
 
@@ -1109,6 +1158,18 @@ function parseCollection(raw) {
 
 async function renderPost(slug) {
   const app = document.getElementById("app");
+  // R28：Astro 直出的普通文章首屏，跳过 DOM 重建，仅恢复数据 + 绑定交互。
+  // 合集文章（多页）与语言偏好非 zh 时不做 hydration，走原 SPA 重绘以保证分页/多语言正确。
+  if (ssrCanHydrate("post")) {
+    const initH = window.__INITIAL__ || {};
+    const hp = initH.post;
+    if (hp && hp.slug === slug && !String(hp.content || "").startsWith("<!--COLLECTION:")) {
+      SSR_HYRATED = true;
+      app.setAttribute("data-ssr-view", "hydrated");
+      hydratePostBindings(app, hp);
+      return;
+    }
+  }
   // Islands：首屏直达文章页时，Worker 已把正文内联进 window.__INITIAL__.post。
   // 仅当 slug 精确匹配且未被消费过时使用，跳过一次 /api/posts/:slug 往返；
   // SPA 内部路由跳转（内联缺失/slug 不符）自动回退到 API，行为完全保持。
@@ -1232,6 +1293,59 @@ async function renderPost(slug) {
   }
 
   // 复制规范分享链接（路径式 URL：/post/<slug>），便于微信 / QQ 等社交平台正确抓取 OG 与正文
+  const shareBtn = document.getElementById("shareBtn");
+  if (shareBtn) shareBtn.onclick = async () => {
+    const url = location.origin + "/post/" + encodeURIComponent(p.slug);
+    try {
+      await navigator.clipboard.writeText(url);
+      const sp = shareBtn.querySelector("span");
+      if (sp) sp.textContent = "已复制";
+      toast("链接已复制，可分享到微信 / QQ");
+      setTimeout(() => { if (sp) sp.textContent = "复制链接"; }, 2000);
+    } catch { toast(url); }
+  };
+}
+
+// R28：Astro 直出文章页的 hydration——正文 DOM 已由服务端渲染（LCP 不重绘），
+// 这里只恢复 SEO 元信息 + 执行 renderPost 后半段的所有绑定/异步加载，行为与原渲染一致。
+function hydratePostBindings(app, p) {
+  applyPostSeo(p);
+  const detail = app.querySelector(".post-detail");
+  if (!detail) return;
+  // 正文首行 H1 与文章标题重复时去掉（服务端 Markdown 渲染与客户端一致，此处同样处理）
+  const bodyEl = detail.querySelector("#postContent");
+  const firstH1 = bodyEl && bodyEl.querySelector("h1");
+  if (firstH1 && firstH1.textContent.trim() === String(p.title || "").trim()) firstH1.remove();
+  window.highlightCode(detail);
+  buildArticleNav(detail, p);
+  bindRailShare(detail, p);
+  bindCoverDepth(detail);
+  reportView(p.slug);
+  loadReactions(p.slug);
+  bindTranslate(detail, p);
+  loadRelated(p.slug);
+  attachComments(p.slug);
+  startReadProgress();
+  loadNeighbors(p.slug);
+  showResumeBar(detail, p);
+  startReadPosition(p.slug);
+
+  const ttsBtn = document.getElementById("ttsBtn");
+  if (ttsBtn && "speechSynthesis" in window) {
+    let speaking = false;
+    ttsBtn.onclick = () => {
+      const cEl = document.getElementById("postContent");
+      const txt = (cEl?.innerText || "").trim();
+      if (!txt) return;
+      if (speaking) { window.speechSynthesis.cancel(); return; }
+      const u = new SpeechSynthesisUtterance(txt);
+      u.lang = ttsLang(); u.rate = 1; u.pitch = 1;
+      u.onend = () => { speaking = false; ttsBtn.classList.remove("active"); ttsBtn.textContent = t("tts_read"); };
+      u.onerror = u.onend;
+      window.speechSynthesis.speak(u);
+      speaking = true; ttsBtn.classList.add("active"); ttsBtn.textContent = t("tts_stop");
+    };
+  }
   const shareBtn = document.getElementById("shareBtn");
   if (shareBtn) shareBtn.onclick = async () => {
     const url = location.origin + "/post/" + encodeURIComponent(p.slug);

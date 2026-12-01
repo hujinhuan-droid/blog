@@ -3,27 +3,16 @@ export const prerender = false;
 
 import SiteLayout from "../layouts/SiteLayout.astro";
 import { settings, publicPosts, allTags, baseOf, cardOf, initialData } from "../lib/data";
-import { escHtmlS, fmtDateS } from "../../src/util";
+import { translator, homeAppHtml } from "../../src/views";
+import { escHtmlS } from "../../src/util";
 
 const req = Astro.request;
 const base = baseOf(req);
 const [cfg, rows, tags] = await Promise.all([settings(), publicPosts(), allTags()]);
+const t = translator("zh"); // 服务端默认简体；客户端语言偏好非 zh 时走完整重绘（见 app.js hydration 守卫）
 const title = cfg.seo_title || cfg.site_title || "AI Agent 博客";
 const description = cfg.seo_description || cfg.about_content || "记录 AI Agent 的探索、实践与思考";
-const tagSet = new Set<string>();
-for (const p of rows) {
-  try {
-    for (const t of JSON.parse(p.tags || "[]")) if (t) tagSet.add(String(t));
-  } catch {}
-}
-const days = rows.length
-  ? Math.max(1, Math.floor((Date.now() - Math.min(...rows.map((p) => p.created_at))) / 86400000) + 1)
-  : 1;
-const cards = rows.slice(0, 20).map((p) => `<article class="post-card">
-  <div class="post-submeta"><span class="post-date">${fmtDateS(p.created_at)}</span></div>
-  <h2><a href="/post/${encodeURIComponent(p.slug)}">${escHtmlS(p.title)}</a></h2>
-  <p class="excerpt">${escHtmlS(p.excerpt || "")}</p>
-</article>`).join("\n");
+const cards = rows.map(cardOf);
 const ld = JSON.stringify({
   "@context": "https://schema.org",
   "@type": "WebSite",
@@ -38,6 +27,7 @@ const preloadImage = firstCover
     ? String(firstCover)
     : base + (String(firstCover).startsWith("/") ? String(firstCover) : "/" + String(firstCover))
   : "";
+const appHtml = homeAppHtml({ posts: cards, settings: cfg, t });
 ---
 
 <SiteLayout
@@ -45,18 +35,13 @@ const preloadImage = firstCover
   description={description}
   canonical={base + "/"}
   settings={cfg}
-  initial={initialData({ settings: cfg, posts: rows.map(cardOf), tags })}
+  initial={initialData({ settings: cfg, posts: cards, tags })}
   headHtml={headHtml}
   ogType="website"
   image={cfg.og_image || ""}
   rssTitle={cfg.site_title || "AI Agent 博客"}
   preloadImage={preloadImage}
+  ssrView="home"
 >
-  <section class="hero"><div class="hero-inner">
-    <p class="hero-eyebrow">欢迎来到</p>
-    <h1 class="hero-title">{title}</h1>
-    <p class="hero-sub">{description}</p>
-    <div class="hero-stats"><span><b>{rows.length}</b> 篇文章</span> · <span><b>{tagSet.size}</b> 个标签</span> · <span><b>{days}</b> 天运行</span></div>
-  </div></section>
-  <div class="post-list" set:html={cards}></div>
+  <Fragment set:html={appHtml} />
 </SiteLayout>

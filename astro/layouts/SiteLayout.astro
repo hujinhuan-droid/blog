@@ -15,6 +15,8 @@ export interface Props {
   image?: string;
   rssTitle?: string;
   preloadImage?: string;
+  /** R28 hydration：供 app.js 识别首屏视图类型（home / post / tag），命中后跳过 DOM 重建 */
+  ssrView?: string;
 }
 
 const {
@@ -28,10 +30,11 @@ const {
   image = "",
   rssTitle = title,
   preloadImage = "",
+  ssrView = "",
 } = Astro.props;
 
 const e = (s: unknown) => escHtmlS(String(s ?? ""));
-const V = "27";
+const V = "28";
 const siteTitle = settings.site_title || "AI Agent 博客";
 const ogImage = image || absUrl(settings.og_image, canonical) || canonical.replace(/\/$/, "") + "/og-default.png";
 const brand = settings.site_logo
@@ -108,7 +111,7 @@ Astro.response.headers.set("X-Frame-Options", "SAMEORIGIN");
         <nav class="nav" id="nav"></nav>
       </div>
     </header>
-    <main id="app" class="container">
+    <main id="app" class="container" data-ssr-view={ssrView || undefined}>
       <slot />
     </main>
     <footer class="footer">

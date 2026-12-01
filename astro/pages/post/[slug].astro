@@ -6,13 +6,15 @@ import { settings, publicPost, allTags, baseOf, initialData, env } from "../../l
 import { renderMarkdown } from "../../../src/markdown";
 import { stripMergeMarks } from "../../../src/merge";
 import { getRelatedPosts } from "../../../src/ai";
-import { escHtmlS, fmtDateS, absUrl } from "../../../src/util";
+import { escHtmlS, absUrl } from "../../../src/util";
+import { translator, postDetailHtml } from "../../../src/views";
 import { parseTags } from "../../../src/db";
 
 const slug = Astro.params.slug || "";
 const req = Astro.request;
 const base = baseOf(req);
 const [cfg, row, tags] = await Promise.all([settings(), publicPost(slug), allTags()]);
+const t = translator("zh");
 const siteTitle = cfg.site_title || "AI Agent 博客";
 
 let view: {
@@ -23,10 +25,10 @@ let view: {
   image: string;
   preloadImage: string;
   initial: Record<string, unknown>;
-  content: string;
+  contentHtml: string;
   cover: string;
   relatedHtml: string;
-  date: string;
+  pageCount: number;
 };
 
 if (!row) {
@@ -35,19 +37,15 @@ if (!row) {
     title: `页面不存在 - ${siteTitle}`,
     description: "页面不存在",
     canonical: `${base}/post/${encodeURIComponent(slug)}`,
-    headHtml: "",
-    image: "",
-    preloadImage: "",
+    headHtml: "", image: "", preloadImage: "",
     initial: initialData({ settings: cfg, tags }),
-    content: "",
-    cover: "",
-    relatedHtml: "",
-    date: "",
+    contentHtml: "", cover: "", relatedHtml: "", pageCount: 1,
   };
 } else {
   const title = `${row.title} - ${siteTitle}`;
   const description = (row.excerpt || "").slice(0, 200) || siteTitle;
-  const body = renderMarkdown(stripMergeMarks(row.content || ""));
+  // SEO：SSR 输出连续全文（剥离合集标记）；客户端首屏 hydration 仅对普通文章生效。
+  const body = renderMarkdown(stripMergeMarks(row.content || ""), { toc: false });
   const cover = absUrl(row.cover, base) || absUrl(cfg.og_image, base) || base + "/og-default.png";
   const firstTag = parseTags(row.tags)[0] || "";
   const crumbs = [{ name: "首页", url: base + "/" }];
@@ -91,6 +89,14 @@ if (!row) {
 
   const inlinePost: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(row)) if (k !== "embedding") inlinePost[k] = v;
+
+  // 合集页数：SSR 直出全文（SEO），但标记页数供客户端判断（合集合水时跳过 hydration 走重绘分页）
+  const collectionMatch = String(row.content || "").match(/^<!--COLLECTION:\[([^\]]*)\]-->/);
+  let pageCount = 1;
+  if (collectionMatch) {
+    try { pageCount = Math.max(1, (JSON.parse(collectionMatch[1]) as unknown[]).length); } catch {}
+  }
+
   view = {
     title,
     description,
@@ -99,10 +105,10 @@ if (!row) {
     image: cover,
     preloadImage: row.cover ? cover : "",
     initial: initialData({ settings: cfg, tags, post: inlinePost }),
-    content: body,
+    contentHtml: body,
     cover: row.cover ? absUrl(row.cover, base) : "",
     relatedHtml,
-    date: fmtDateS(row.created_at),
+    pageCount,
   };
 }
 ---
@@ -118,19 +124,17 @@ if (!row) {
   image={view.image}
   rssTitle={siteTitle}
   preloadImage={view.preloadImage}
+  ssrView={row && view.pageCount === 1 ? "post" : ""}
 >
   {row ? (
-    <div class="post-detail">
-      <div class="article-stage">
-        <div class="article-head">
-          <div class="post-submeta"><span class="post-date">{view.date}</span></div>
-          <h1>{row.title}</h1>
-        </div>
-        {view.cover && <figure class="article-cover"><img src={view.cover} alt={row.title} loading="eager" fetchpriority="high" decoding="async" /></figure>}
-        <div class="content" set:html={view.content}></div>
-      </div>
-      {view.relatedHtml && <Fragment set:html={view.relatedHtml} />}
-    </div>
+    <Fragment set:html={postDetailHtml({
+      post: (() => { const p: any = { ...row }; p.cover = view.cover; return p; })(),
+      settings: cfg,
+      t,
+      origin: base,
+      contentHtml: view.contentHtml,
+      pageCount: view.pageCount,
+    })} />
   ) : (
     <div class="empty"><h1>页面不存在</h1><p><a href="/">返回首页</a></p></div>
   )}
