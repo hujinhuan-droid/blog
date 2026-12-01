@@ -6,7 +6,8 @@
   "description": "AI Agent 博客平台 —— Cloudflare (Pages/Workers/D1/R2) 全栈实现，带图形界面",
   "scripts": {
     "assets": "node tools/build-assets.mjs",
-    "build": "npm run assets && astro build",
+    "check:md-sync": "node tools/check-markdown-sync.mjs",
+    "build": "npm run check:md-sync && npm run assets && astro build",
     "dev": "npm run build && wrangler dev --config dist/server/wrangler.json",
     "deploy": "npm run build && wrangler deploy --config dist/server/wrangler.json",
     "deploy:verify": "node tools/deploy-verify.mjs",

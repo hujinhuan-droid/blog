@@ -1,4 +1,6 @@
 // 轻量 Markdown 渲染器（零依赖：表格 + [TOC] 目录 + 代码高亮/行号/折叠钩子）
+// 注意：本文件的 renderMarkdown 与 src/markdown.ts 保持同步（服务端 Astro hydration 依赖逐字节一致的 DOM）。
+// 改动 renderMarkdown / inlineMd / slugify / splitRow / renderToc 任一处，必须同步另一处；改完用字节对比脚本验证。
 
 // 通用按需脚本加载器：同一 URL 只插入一次 <script>，多处调用复用同一个 Promise。
 // 用于把首屏非必需的重型脚本（highlight.js / admin.js）延迟到真正需要时再下载。
