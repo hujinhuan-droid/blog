@@ -103,6 +103,7 @@ input[type=range]{flex:1;accent-color:#8b7ce0;height:4px}
 .lyric-score{display:block;font-size:12px;letter-spacing:3px;color:#b48c2e;opacity:.7;margin-top:3px}
 .lyric-line.active .lyric-score{color:#a06fd0;opacity:1;font-weight:600}
 .song-hint{text-align:center;font-size:12px;color:#8b86a6;margin-top:12px}
+.audio-error{min-height:16px;font-size:12px;color:#b84b68;text-align:center;margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -321,6 +322,8 @@ const songFavStore = Favorites.createStore({
   set: function(key, value){ localStorage.setItem(key, JSON.stringify(value)); }
 }, Favorites.SONG_KEY);
 let audio = null, current = 0, page = 0, playing = false, keyword = '', favoriteOnly = false;
+let volume = 80;
+try { const savedVolume = Number(localStorage.getItem('bedtime_audio_volume')); if(isFinite(savedVolume) && savedVolume >= 0 && savedVolume <= 100) volume = savedVolume; } catch(e) {}
 let storyPage = 1, storyPageInput = '1';
 let songKeyword = '', songFavoriteOnly = false, activeSong = -1, activeLine = -1;
 let songPage = 1, songPageInput = '1';
@@ -381,7 +384,7 @@ function renderCards(){
   holder.innerHTML = paged.items.length
     ? paged.items.map(s=>{
         const idx = STORIES.indexOf(s), fav = ids.indexOf(s.id) !== -1;
-        return '<div class="card" data-i="'+idx+'"><img src="'+s.cover+'"><div class="meta"><h2>'+s.title+'</h2><div class="desc">'+s.summary+'</div><span class="tag">'+s.age+'</span></div><button class="fav-heart'+(fav?' on':'')+'" data-i="'+idx+'" title="收藏">'+(fav?'♥':'♡')+'</button></div>';
+        return '<div class="card" data-i="'+idx+'"><img src="'+s.cover+'" loading="lazy" decoding="async"><div class="meta"><h2>'+s.title+'</h2><div class="desc">'+s.summary+'</div><span class="tag">'+s.age+'</span></div><button class="fav-heart'+(fav?' on':'')+'" data-i="'+idx+'" title="收藏">'+(fav?'♥':'♡')+'</button></div>';
       }).join('')
     : '<div class="no-result">'+(favoriteOnly
         ? '还没有收藏的故事 ♡<br>点故事卡片右上角的 ♡ 即可收藏'
@@ -406,13 +409,12 @@ function homeView(){
       '<div class="home-entry song" id="homeSongEntry"><span class="ico">♪</span><span class="t">睡前儿歌</span><span class="d">12 首 · 逐句高亮 · 跟着念</span><span class="go">进入 →</span></div>' +
     '</div>' +
     '<div class="foot">离线可用 · 无需登录 · 收藏保存在本机</div>';
-  document.getElementById('storyEntry').onclick = listView;
+  document.getElementById('storyEntry').onclick = ()=>listView();
   document.getElementById('homeSongEntry').onclick = songsView;
 }
 
 function listView(){
   stopAudio();
-  storyPage = 1; storyPageInput = '1';
   const esc = keyword.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   app.innerHTML = '<button class="back" id="storyHomeBack">‹ 返回首页</button>' +
     '<div class="hd"><span class="moon">🌙</span><h1>睡前故事</h1><p>轻轻听 · 慢慢睡</p></div>' +
@@ -435,12 +437,19 @@ function listView(){
   renderCards();
 }
 
-function readerView(i){
-  stopAudio(); current=i; page=0;
-  audio = new Audio(STORIES[i].audio);
+function ensureStoryAudio(){
+  if(audio) return;
+  audio = new Audio(STORIES[current].audio);
+  audio.volume = volume / 100;
   audio.ontimeupdate = ()=>{ const p=document.getElementById('seek'); if(p&&document.activeElement!==p) p.value=audio.duration?audio.currentTime/audio.duration*100:0; const c=document.getElementById('cur'); if(c) c.textContent=fmt(audio.currentTime); };
   audio.onloadedmetadata = ()=>{ const d=document.getElementById('dur'); if(d) d.textContent=fmt(audio.duration); };
+  audio.onplay = ()=>{ playing=true; const b=document.getElementById('play'); if(b) b.textContent='⏸'; };
+  audio.onpause = ()=>{ playing=false; const b=document.getElementById('play'); if(b) b.textContent='▶'; };
   audio.onended = ()=>{ playing=false; const b=document.getElementById('play'); if(b) b.textContent='▶'; };
+  audio.onerror = ()=>{ playing=false; const b=document.getElementById('play'); if(b) b.textContent='▶'; const e=document.getElementById('audioError'); if(e) e.textContent='音频播放失败，请重试'; };
+}
+function readerView(i){
+  stopAudio(); current=i; page=0;
   renderPage();
 }
 
@@ -453,16 +462,16 @@ function renderPage(){
     '<div class="pager"><button class="btn" id="prev" '+(page===0?'disabled':'')+'>‹ 上一页</button>'+
     '<span style="font-size:12px;color:#8b86a6">'+(page+1)+' / '+s.pages.length+'</span>'+
     '<button class="btn" id="next" '+(page===s.pages.length-1?'disabled':'')+'>下一页 ›</button></div>'+
-    '<div class="player"><div class="row"><button class="play" id="play">▶</button>'+
-    '<span class="time" id="cur">0:00</span><input type="range" id="seek" min="0" max="100" value="0"><span class="time" id="dur">0:00</span></div>'+
-    '<div class="vol"><span>🔈 音量</span><input type="range" id="vol" min="0" max="100" value="80"><span>🔊</span></div></div></div>';
+    '<div class="player"><div class="audio-error" id="audioError"></div><div class="row"><button class="play" id="play">'+(playing?'⏸':'▶')+'</button>'+
+    '<span class="time" id="cur">'+(audio?fmt(audio.currentTime):'0:00')+'</span><input type="range" id="seek" min="0" max="100" value="'+(audio&&audio.duration?audio.currentTime/audio.duration*100:0)+'"><span class="time" id="dur">'+(audio?fmt(audio.duration):'0:00')+'</span></div>'+
+    '<div class="vol"><span>🔈 音量</span><input type="range" id="vol" min="0" max="100" value="'+volume+'"><span>🔊</span></div></div></div>';
   document.getElementById('back').onclick=listView;
   document.getElementById('favBtn').onclick=()=>{ favStore.toggle(s.id); renderPage(); };
   document.getElementById('prev').onclick=()=>{ if(page>0){page--;renderPage();} };
   document.getElementById('next').onclick=()=>{ if(page<s.pages.length-1){page++;renderPage();} };
   document.getElementById('play').onclick=togglePlay;
   document.getElementById('seek').oninput=e=>{ if(audio&&audio.duration) audio.currentTime=e.target.value/100*audio.duration; };
-  document.getElementById('vol').oninput=e=>{ if(audio) audio.volume=e.target.value/100; };
+  document.getElementById('vol').oninput=e=>{ volume=Number(e.target.value); if(audio) audio.volume=volume/100; try{ localStorage.setItem('bedtime_audio_volume', String(volume)); }catch(err){} };
   let x0=null;
   app.ontouchstart=e=>{x0=e.touches[0].clientX;};
   app.ontouchend=e=>{ if(x0===null)return; const dx=e.changedTouches[0].clientX-x0; x0=null;
@@ -470,9 +479,10 @@ function renderPage(){
     else if(dx>50&&page>0){page--;renderPage();} };
 }
 function togglePlay(){
-  if(!audio)return;
+  ensureStoryAudio();
+  const err=document.getElementById('audioError'); if(err) err.textContent='';
   if(playing){audio.pause();playing=false;document.getElementById('play').textContent='▶';}
-  else{audio.volume=(document.getElementById('vol')||{value:80}).value/100;audio.play();playing=true;document.getElementById('play').textContent='⏸';}
+  else{audio.volume=volume/100;audio.play();}
 }
 function stopAudio(){ if(audio){audio.pause();audio.currentTime=0;} playing=false; audio=null; }
 
@@ -530,7 +540,7 @@ function renderSongCards(){
   holder.innerHTML = paged.items.length
     ? paged.items.map(s=>{
         const idx = SONGS.indexOf(s), fav = ids.indexOf(s.id) !== -1;
-        return '<div class="card song-card" data-i="'+idx+'"><img class="song-cover" src="'+s.image+'"><div class="meta"><h2>'+s.title+'</h2><div class="desc">'+s.summary+'</div><span class="tag">'+s.age+'</span></div><button class="fav-heart'+(fav?' on':'')+'" data-i="'+idx+'" title="收藏">'+(fav?'♥':'♡')+'</button></div>';
+        return '<div class="card song-card" data-i="'+idx+'"><img class="song-cover" src="'+s.image+'" loading="lazy" decoding="async"><div class="meta"><h2>'+s.title+'</h2><div class="desc">'+s.summary+'</div><span class="tag">'+s.age+'</span></div><button class="fav-heart'+(fav?' on':'')+'" data-i="'+idx+'" title="收藏">'+(fav?'♥':'♡')+'</button></div>';
       }).join('')
     : '<div class="no-result">'+(songFavoriteOnly
         ? '还没有收藏的儿歌 ♡<br>点儿歌卡片右上角的 ♡ 即可收藏'
@@ -549,7 +559,6 @@ function renderSongCards(){
 
 function songsView(){
   stopAudio(); activeSong = -1;
-  songPage = 1; songPageInput = '1';
   const esc = songKeyword.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   app.innerHTML = '<button class="back" id="songBack">‹ 返回首页</button>'+
     '<div class="hd"><span class="moon">♪</span><h1>睡前儿歌</h1><p>跟着歌词一起念 · 慢慢睡</p></div>'+
@@ -572,9 +581,10 @@ function songsView(){
   renderSongCards();
 }
 
-function songView(i){
-  stopAudio(); activeSong = i; activeLine = -1;
-  audio = new Audio(SONGS[i].audio);
+function ensureSongAudio(){
+  if(audio) return;
+  audio = new Audio(SONGS[activeSong].audio);
+  audio.volume = volume / 100;
   audio.ontimeupdate = ()=>{
     const p = document.getElementById('songSeek');
     if(p && document.activeElement!==p) p.value = audio.duration ? audio.currentTime/audio.duration*100 : 0;
@@ -588,7 +598,13 @@ function songView(i){
       document.querySelectorAll('.lyric-line').forEach((el,idx)=>el.classList.toggle('active', idx===line));
     }
   };
+  audio.onplay = ()=>{ playing=true; const b=document.getElementById('songPlay'); if(b) b.textContent='⏸'; };
+  audio.onpause = ()=>{ playing=false; const b=document.getElementById('songPlay'); if(b) b.textContent='▶'; };
   audio.onended = ()=>{ playing=false; const b=document.getElementById('songPlay'); if(b) b.textContent='▶'; };
+  audio.onerror = ()=>{ playing=false; const b=document.getElementById('songPlay'); if(b) b.textContent='▶'; const h=document.getElementById('songHint'); if(h) h.textContent='音频播放失败，请重试'; };
+}
+function songView(i){
+  stopAudio(); activeSong = i; activeLine = -1;
   const s = SONGS[i], fav = songFavStore.isFavorite(s.id);
   app.innerHTML = '<button class="back" id="songBack">‹ 返回儿歌列表</button>'+
     '<div class="reader-top"><h2>♪ '+s.title+'</h2><button class="fav-btn'+(fav?' on':'')+'" id="songFavBtn">'+(fav?'♥ 已收藏':'♡ 收藏')+'</button></div>'+
@@ -598,18 +614,19 @@ function songView(i){
       return '<div class="lyric-line" data-k="'+k+'">'+t+sc+'</div>';
     }).join('')+'</div>'+
     '<div class="song-hint" id="songHint">点下面的按钮开始播放</div></div>'+
-    '<div class="player"><div class="row"><button class="play" id="songPlay">▶</button>'+
-    '<span class="time" id="songCur">0:00</span><input type="range" id="songSeek" min="0" max="100" value="0"><span class="time" id="songDur">'+fmt(s.duration)+'</span></div>'+
-    '<div class="vol"><span>🔈 音量</span><input type="range" id="songVol" min="0" max="100" value="80"><span>🔊</span></div></div>';
-  document.getElementById('songBack').onclick = songsView;
+    '<div class="player"><div class="row"><button class="play" id="songPlay">'+(playing?'⏸':'▶')+'</button>'+
+    '<span class="time" id="songCur">'+(audio?fmt(audio.currentTime):'0:00')+'</span><input type="range" id="songSeek" min="0" max="100" value="'+(audio&&audio.duration?audio.currentTime/audio.duration*100:0)+'"><span class="time" id="songDur">'+fmt(s.duration)+'</span></div>'+
+    '<div class="vol"><span>🔈 音量</span><input type="range" id="songVol" min="0" max="100" value="'+volume+'"><span>🔊</span></div></div>';
+  document.getElementById('songBack').onclick = ()=>songsView();
   document.getElementById('songFavBtn').onclick = ()=>{ songFavStore.toggle(s.id); songView(i); };
   document.getElementById('songPlay').onclick = ()=>{
-    if(playing){ audio.pause(); playing=false; document.getElementById('songPlay').textContent='▶'; }
-    else{ audio.volume=(document.getElementById('songVol')||{value:80}).value/100; audio.play(); playing=true; document.getElementById('songPlay').textContent='⏸';
+    ensureSongAudio();
+    if(playing){ audio.pause(); }
+    else{ audio.volume=volume/100; audio.play();
       const h=document.getElementById('songHint'); if(h) h.textContent='跟着歌词一起念吧 ♪'; }
   };
   document.getElementById('songSeek').oninput = e=>{ if(audio&&audio.duration) audio.currentTime=e.target.value/100*audio.duration; };
-  document.getElementById('songVol').oninput = e=>{ if(audio) audio.volume=e.target.value/100; };
+  document.getElementById('songVol').oninput = e=>{ volume=Number(e.target.value); if(audio) audio.volume=volume/100; try{ localStorage.setItem('bedtime_audio_volume', String(volume)); }catch(err){} };
 }
 homeView();
 </script>
