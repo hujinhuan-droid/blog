@@ -1455,7 +1455,8 @@ function buildArticleNav(detail, p) {
   if (heads.length < 2) {
     if (inline) inline.remove();
     aside.classList.add("no-toc");
-    aside.innerHTML = railExtraHtml(p);
+    // R28 直出：服务端已填充 railExtra 时跳过重建
+    if (!aside.querySelector(".rail-extra")) aside.innerHTML = railExtraHtml(p);
     return;
   }
 
@@ -1465,23 +1466,28 @@ function buildArticleNav(detail, p) {
     h.id = id;
     return { id, text: h.textContent.trim().slice(0, 64), lvl: h.tagName === "H3" ? 3 : 2, el: h };
   });
-  const listHtml = `<ol class="toc-list">${items
-    .map((it) => `<li class="toc-i lv${it.lvl}"><a href="#${it.id}" data-toc="${it.id}">${escHtml(it.text)}</a></li>`)
-    .join("")}</ol>`;
 
-  aside.innerHTML = `
-    <div class="toc-head">
-      <span class="toc-label">目录</span>
-      <span class="toc-ring" id="tocRing" style="--p:0" aria-hidden="true"><b>0</b></span>
-    </div>
-    ${listHtml}
-    <div class="toc-foot"><span id="tocNow">共 ${items.length} 节</span></div>
-    ${railExtraHtml(p)}`;
+  // R28 hydration：服务端已直出目录项时，保留 DOM 只重算 items（绑定下方的滚动高亮/进度环）
+  const hydrated = aside.querySelector(".toc-list") && aside.querySelector("#tocRing");
+  if (!hydrated) {
+    const listHtml = `<ol class="toc-list">${items
+      .map((it) => `<li class="toc-i lv${it.lvl}"><a href="#${it.id}" data-toc="${it.id}">${escHtml(it.text)}</a></li>`)
+      .join("")}</ol>`;
 
-  // 小屏：正文上方折叠目录（与侧栏共用同一份锚点）
-  if (inline) {
-    inline.hidden = false;
-    inline.innerHTML = `<summary><i data-lucide="list"></i> 目录 · 共 ${items.length} 节</summary>${listHtml}`;
+    aside.innerHTML = `
+      <div class="toc-head">
+        <span class="toc-label">目录</span>
+        <span class="toc-ring" id="tocRing" style="--p:0" aria-hidden="true"><b>0</b></span>
+      </div>
+      ${listHtml}
+      <div class="toc-foot"><span id="tocNow">共 ${items.length} 节</span></div>
+      ${railExtraHtml(p)}`;
+
+    // 小屏：正文上方折叠目录（与侧栏共用同一份锚点）
+    if (inline) {
+      inline.hidden = false;
+      inline.innerHTML = `<summary><i data-lucide="list"></i> 目录 · 共 ${items.length} 节</summary>${listHtml}`;
+    }
   }
 
   const links = Array.from(detail.querySelectorAll("[data-toc]"));

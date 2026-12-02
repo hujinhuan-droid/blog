@@ -7,7 +7,8 @@
   "scripts": {
     "assets": "node tools/build-assets.mjs",
     "check:md-sync": "node tools/check-markdown-sync.mjs",
-    "build": "npm run check:md-sync && npm run assets && astro build",
+    "check:toc-sync": "node tools/check-toc-sync.mjs",
+    "build": "npm run check:md-sync && npm run check:toc-sync && npm run assets && astro build",
     "dev": "npm run build && wrangler dev --config dist/server/wrangler.json",
     "minify:worker": "node tools/minify-worker.mjs",
     "deploy": "npm run build && npm run minify:worker && wrangler deploy --config dist/server/wrangler.json",

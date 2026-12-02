@@ -65,6 +65,15 @@ try {
           app.firstElementChild.setAttribute("data-hydrate-sentinel", "kept");
           window.__SENTINEL_SET__ = true;
         }
+        // 文章页右侧悬浮目录由服务端直出，客户端 hydration 必须保留这两个节点
+        var tocList = document.querySelector("#articleToc .toc-list");
+        if (tocList) {
+          tocList.setAttribute("data-toc-sentinel", "kept");
+          window.__TOC_NODE__ = tocList;
+          window.__TOC_SENTINEL_SET__ = true;
+        }
+        var ring = document.getElementById("tocRing");
+        if (ring) { ring.setAttribute("data-ring-sentinel", "kept"); window.__RING_NODE__ = ring; }
       });
     `,
   });
@@ -84,11 +93,16 @@ try {
       hasCodeBlock: !!document.querySelector(".code-block"),
       headingIds: Array.prototype.map.call(document.querySelectorAll(".content h2"), function(h){return h.id;}).slice(0,4),
       tocItems: document.querySelectorAll("[data-toc]").length,
+      tocSentinelSet: !!window.__TOC_SENTINEL_SET__,
+      tocNodeKept: !!(window.__TOC_NODE__ && document.contains(window.__TOC_NODE__)),
+      ringNodeKept: !!(window.__RING_NODE__ && document.contains(window.__RING_NODE__)),
       title: document.title
     };
   })()`);
 
-  const pass = result.sentinelSet && result.sentinelKept && result.ssrView === "hydrated" &&
+  // 服务端直出了目录时，客户端必须保留原节点（不得 innerHTML 重建）；短文无目录则不强制
+  const tocOk = !result.tocSentinelSet || (result.tocNodeKept && result.ringNodeKept);
+  const pass = result.sentinelSet && result.sentinelKept && result.ssrView === "hydrated" && tocOk &&
     (EXPECT === "home" ? result.hasHero : result.hasPostContent);
   console.log(JSON.stringify({ url: URL_, expect: EXPECT, pass, result, errors }, null, 2));
 } catch (e) {

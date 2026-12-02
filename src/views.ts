@@ -376,6 +376,54 @@ export function railExtraHtml(p: PostCard, settings: Record<string, string>, ori
 export function articleEndCardHtml(p: PostCard, settings: Record<string, string>, origin: string): string {
   return `<div class="article-endcard">${authorCardHtml(settings)}${railShareHtml(p, origin)}</div>`;
 }
+/** HTML 实体解码（对齐浏览器 textContent 行为）：服务端从正文 HTML 提取标题文本时必须解码，
+ *  否则客户端 buildArticleNav 从 DOM 读到的 textContent 与服务端不同，hydration 会失配。 */
+function decodeEntities(s: string): string {
+  return s
+    .replace(/<[^>]*>/g, "") // 剥离 inline 标签（**粗体**、`code` 等）
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+export type TocItem = { id: string; text: string; lvl: 2 | 3 };
+
+/** 从已渲染的正文 HTML 提取 h2/h3，生成目录项（对齐 app.js buildArticleNav 的 heads 逻辑）。 */
+export function extractTocItems(contentHtml: string): TocItem[] {
+  const items: TocItem[] = [];
+  const re = /<h([23])\s+id="([^"]+)">([\s\S]*?)<\/h\1>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(contentHtml))) {
+    const text = decodeEntities(m[3]).trim().slice(0, 64);
+    if (text.length > 1) items.push({ id: m[2], text, lvl: (m[1] === "3" ? 3 : 2) as 2 | 3 });
+  }
+  return items;
+}
+
+/** 目录列表 HTML（侧栏与小屏折叠目录共用同一份，对齐 app.js 的 listHtml）。 */
+export function tocListHtml(items: TocItem[]): string {
+  return `<ol class="toc-list">${items
+    .map((it) => `<li class="toc-i lv${it.lvl}"><a href="#${escHtml(it.id)}" data-toc="${escHtml(it.id)}">${escHtml(it.text)}</a></li>`)
+    .join("")}</ol>`;
+}
+
+/** 右侧悬浮目录 + rail 附加信息，服务端直出（R28 首屏完整 DOM）。
+ *  items.length < 2 时降级为 no-toc（只有作者卡/标签/分享）。 */
+export function articleNavHtml(items: TocItem[], p: PostCard, settings: Record<string, string>, origin: string): string {
+  const extra = railExtraHtml(p, settings, origin);
+  if (items.length < 2) return extra;
+  const list = tocListHtml(items);
+  return `<div class="toc-head">
+      <span class="toc-label">目录</span>
+      <span class="toc-ring" id="tocRing" style="--p:0" aria-hidden="true"><b>0</b></span>
+    </div>
+    ${list}
+    <div class="toc-foot"><span id="tocNow">共 ${items.length} 节</span></div>
+    ${extra}`;
+}
+
 export function neighborsSkeletonHtml(): string {
   const cell = (kind: string) => `<span class="pn-card pn-skeleton pn-${kind}" aria-hidden="true">
       <span class="pn-thumb"></span>
@@ -402,10 +450,15 @@ export type PostPageOpts = {
 };
 
 /** 文章页 detail 骨架（对齐 renderPost 的 detail.innerHTML）。
- *  正文已由服务端 renderMarkdown 产出，作为 LCP 主体不再重建；
- *  目录/邻居/reactions 等空容器由客户端 hydrate 填充。 */
+ *  正文与右侧悬浮目录均由服务端直出，作为首屏完整 DOM 不再重建；
+ *  邻居/reactions 等依赖运行时数据的空容器由客户端 hydrate 填充。 */
 export function postDetailHtml(opts: PostPageOpts): string {
   const { post: p, settings, t, origin, contentHtml } = opts;
+  const tocItems = extractTocItems(contentHtml);
+  const navHtml = articleNavHtml(tocItems, p, settings, origin);
+  const inlineHtml = tocItems.length >= 2
+    ? `<details class="toc-inline" id="tocInline"><summary><i data-lucide="list"></i> 目录 · 共 ${tocItems.length} 节</summary>${tocListHtml(tocItems)}</details>`
+    : `<details class="toc-inline" id="tocInline" hidden></details>`;
   const cat = parseTags(p.tags)[0] || "";
   const read = calcReadTime(p);
   const pageCount = opts.pageCount || 1;
@@ -440,7 +493,7 @@ export function postDetailHtml(opts: PostPageOpts): string {
           <span class="post-views" id="postViews"></span>
         </div>
       </header>
-      <details class="toc-inline" id="tocInline" hidden></details>
+      ${inlineHtml}
       ${coverHtml}
       <div class="content" id="postContent">${contentHtml}</div>
       ${pageCount > 1 ? `<nav class="article-pager" id="articlePager" aria-label="合集翻页">
@@ -453,6 +506,6 @@ export function postDetailHtml(opts: PostPageOpts): string {
       ${articleEndCardHtml(p, settings, origin)}
       <nav class="post-neighbors" id="postNeighbors" aria-label="上一篇与下一篇">${neighborsSkeletonHtml()}</nav>
     </div>
-    <aside class="article-toc" id="articleToc" aria-label="文章目录与文章信息"></aside>
+    <aside class="article-toc${tocItems.length < 2 ? " no-toc" : ""}" id="articleToc" aria-label="文章目录与文章信息">${navHtml}</aside>
     </div>`;
 }
