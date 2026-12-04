@@ -1450,6 +1450,21 @@ function buildArticleNav(detail, p) {
   const inline = detail.querySelector("#tocInline");
   if (!content || !aside) return;
 
+  // 右侧栏独立滚动：目录列表还能滚时优先滚列表，否则滚整个侧栏；
+  // 显式阻止默认行为与冒泡，避免滚动链带动文章正文。
+  aside.onwheel = (e) => {
+    if (e.ctrlKey) return; // 保留浏览器缩放
+    const inner = e.target.closest(".toc-list");
+    if (inner && inner.scrollHeight > inner.clientHeight) {
+      const up = e.deltaY < 0;
+      if ((up && inner.scrollTop > 0) || (!up && inner.scrollTop + inner.clientHeight < inner.scrollHeight - 1)) return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * aside.clientHeight : e.deltaY;
+    aside.scrollTop += delta;
+  };
+
   const heads = Array.from(content.querySelectorAll("h2, h3")).filter((h) => h.textContent.trim().length > 1);
   // 少于 2 个章节的短文不显示目录，但保留作者名片 / 标签 / 分享
   if (heads.length < 2) {

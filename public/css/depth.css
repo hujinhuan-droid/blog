@@ -495,6 +495,9 @@ html[data-motion="full"] .article-stage > .content > *:nth-child(8) { animation-
   -webkit-backdrop-filter: blur(16px) saturate(150%);
   z-index: 30;
   scrollbar-width: thin;
+  /* 侧栏是独立滚动容器：滚到边缘也不把滚动传递给文章正文 */
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 @media (min-width: 1300px) {
   .article-toc { display: block; }
@@ -742,7 +745,7 @@ body.dark .post-detail .content tbody td { border-bottom-color: rgba(255, 255, 2
 
 /* ── 12. 文章侧栏扩展：作者名片 / 本文标签 / 分享组 ─────────────────── */
 /* 目录自身限高，保证长文时作者卡与分享按钮仍在可视范围内 */
-.toc-list { max-height: 40vh; overflow-y: auto; scrollbar-width: thin; }
+.toc-list { max-height: 40vh; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
 .rail-extra {
   margin-top: 13px;
   padding-top: 12px;
