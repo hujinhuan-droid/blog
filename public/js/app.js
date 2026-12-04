@@ -2391,6 +2391,7 @@ async function init() {
   buildAskBot();
   registerPWA();
   addFooterLinks();
+  bindScopedPageWheel();
 }
 
 init();
@@ -2428,6 +2429,29 @@ function buildAskBot() {
   };
   document.getElementById("ask-send").onclick = send;
   document.getElementById("ask-q").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); });
+}
+
+// 页面纵向滚动只在「文章主内容列」内响应滚轮：
+// 首页/文章页中间主栏可滚，头图空白、右侧目录栏、页脚等区域滚动时页面保持不动。
+// 非博客视图（后台、独立工具页）不启用，避免误伤其自身滚动容器。
+function bindScopedPageWheel() {
+  const mainSelectors = [
+    ".cat-filter",         // 首页：分类筛选
+    "#homeBody",           // 首页：文章列表
+    ".article-stage",      // 文章页：标题 + 正文
+    ".post-list",          // 标签文章列表
+    ".tag-cloud",          // 标签云
+  ];
+  window.addEventListener("wheel", (e) => {
+    if (e.ctrlKey || e.defaultPrevented) return; // 缩放与已处理事件放走
+    const app = document.getElementById("app");
+    if (!app || document.body.classList.contains("admin-mode")) return;
+    // 弹窗、下拉等独立滚动区域始终按自身逻辑滚动
+    if (e.target.closest(".modal-body,.menu-panel,.dropdown,.ask-panel")) return;
+    // 主栏内允许；右侧栏由 aside.onwheel 单独处理，不在此放权
+    if (e.target.closest(mainSelectors.join(","))) return;
+    e.preventDefault();
+  }, { passive: false, capture: true });
 }
 
 // PWA：注册 Service Worker（离线可安装）
