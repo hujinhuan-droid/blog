@@ -1,13 +1,13 @@
 // Service Worker：缓存静态资源，支持离线访问与 SPA 回退
-const CACHE = "ai-agent-blog-v28";
+const CACHE = "ai-agent-blog-v29";
 // 只预缓存首屏真正必需的资源（均为 tools/build-assets.mjs 产出的 .min.*）。
 // admin.min.js（后台）与 highlight.min.js（代码块）改为按需加载，
 // 首次用到时由下方 fetch 的「缓存优先 + 后台更新」逻辑自动纳入缓存，不再随首屏下载。
 // lucide.min.js 全量包已由轻量子集 /js/icons.min.js 取代，不再被页面引用。
 const ASSETS = [
   "/", "/index.html",
-  "/css/style.min.css?v=28", "/css/depth.min.css?v=28",
-  "/js/icons.min.js?v=28", "/js/app.min.js?v=28", "/js/markdown.min.js?v=28",
+  "/css/style.min.css?v=29", "/css/depth.min.css?v=29",
+  "/js/icons.min.js?v=29", "/js/app.min.js?v=29", "/js/markdown.min.js?v=29",
 ];
 
 self.addEventListener("install", (event) => {
@@ -39,19 +39,17 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 静态资源：缓存优先，后台更新
+  // 静态资源：网络优先，避免部署后仍读旧缓存；离线/请求失败才回退缓存。
+  // 修复旧版缓存优先导致 ?v 不变时刷新仍加载旧 CSS/JS 的问题。
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const network = fetch(req)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
-    })
+    fetch(req)
+      .then((res) => {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          event.waitUntil(caches.open(CACHE).then((c) => c.put(req, copy)));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
   );
 });

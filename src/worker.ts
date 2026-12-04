@@ -66,7 +66,7 @@ import {
   upsertVector, queryVectors, parseEmbedding, vectorStats,
   type AiAction,
 } from "./ai";
-import { cachedResponse, purgeEdgeCache, purgeKey, cacheStats } from "./cache";
+import { cachedResponse, purgeEdgeCache, purgeKey, cacheStats, SSR_CACHE_VERSION } from "./cache";
 import { buildMergedContent, COLLECTION_MARK } from "./merge";
 import {
   generateSecret, verifyTotp, otpauthUrl, generateBackupCodes, hashBackupCode,
@@ -1785,7 +1785,9 @@ export default {
       try {
         const safeSeg = (v: string) => { try { return encodeURIComponent(decodeURIComponent(v)); } catch { return encodeURIComponent(v); } };
         const key = path.length === 0 ? "/" : "/" + path[0] + "/" + safeSeg(path[1]);
-        const astroResp = await cachedResponse(req, key, 600, astroRender);
+        // 资源版本进入缓存身份，避免新部署后读到含旧 ?v= 的 SSR HTML。
+        const versionedKey = `${key}?__ssr_v=${SSR_CACHE_VERSION}`;
+        const astroResp = await cachedResponse(req, versionedKey, 600, astroRender);
         const h = new Headers(astroResp.headers);
         h.set("Cache-Control", "no-store");
         for (const [k, v] of Object.entries(securityHeaders())) h.set(k, v);

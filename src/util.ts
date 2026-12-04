@@ -119,6 +119,8 @@ export function securityHeaders(): Record<string, string> {
 // 脚本/样式：随部署更新，1 天 + 后台刷新；图片/字体：基本不可变，7 天 + 更长后台刷新
 export function assetCacheControl(pathname: string): string {
   const ext = (pathname.split(".").pop() || "").toLowerCase();
+  // SW 每次更新检查都必须重新验证，避免旧脚本长期滞留浏览器缓存。
+  if (pathname === "/sw.js") return "no-cache, max-age=0, must-revalidate";
   if (ext === "js" || ext === "mjs" || ext === "css") {
     return "public, max-age=86400, stale-while-revalidate=604800";
   }

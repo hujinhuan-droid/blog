@@ -24,6 +24,10 @@ function enabled(): CacheStorage | null {
   }
 }
 
+/** 前端资源版本：升级静态资源时必须与 Astro SiteLayout 的 V 同步。
+ * 纳入 SSR 缓存 key，确保部署新资源后不会继续下发旧版 HTML。 */
+export const SSR_CACHE_VERSION = "29";
+
 /** 缓存中已知的动态 key（用于发布后精确失效）；集中登记避免遗漏。 */
 export const DYNAMIC_KEYS = ["/feed.xml", "/sitemap.xml", "/robots.txt"] as const;
 
