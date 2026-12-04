@@ -34,7 +34,7 @@ const {
 } = Astro.props;
 
 const e = (s: unknown) => escHtmlS(String(s ?? ""));
-const V = "31";
+const V = "32";
 const siteTitle = settings.site_title || "AI Agent 博客";
 const ogImage = image || absUrl(settings.og_image, canonical) || canonical.replace(/\/$/, "") + "/og-default.png";
 const brand = settings.site_logo

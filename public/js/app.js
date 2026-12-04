@@ -904,6 +904,7 @@ async function renderHome() {
       bindHomePager(m ? Math.max(1, Number(m[2])) : 1);
     }
     bindDepth();
+    bindSideScroll(document.getElementById("homeSide"));
     bindRise(document.getElementById("homeSide"));
     return;
   }
@@ -976,6 +977,7 @@ async function renderHome() {
   renderHomeSide();
   renderHomeBody();
   bindDepth();
+  bindSideScroll(document.getElementById("homeSide"));
   bindRise(document.getElementById("homeSide"));
 }
 
@@ -2429,6 +2431,18 @@ function buildAskBot() {
   };
   document.getElementById("ask-send").onclick = send;
   document.getElementById("ask-q").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); });
+}
+
+// 首页右侧栏独立滚动：滚轮作用在这一列自身，文章主列表保持不动。
+function bindSideScroll(side) {
+  if (!side) return;
+  side.onwheel = (e) => {
+    if (e.ctrlKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * side.clientHeight : e.deltaY;
+    side.scrollTop += delta;
+  };
 }
 
 // 页面纵向滚动只在「文章主内容列」内响应滚轮：

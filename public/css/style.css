@@ -243,7 +243,20 @@ button .lucide, .btn .lucide, .menu-link .lucide, .nav-toggle .lucide { margin-r
 .featured-cta:hover { text-decoration: none; opacity: 0.78; }
 
 /* ---------- 首页右侧栏 ---------- */
-.home-side { position: sticky; top: 88px; display: flex; flex-direction: column; gap: 18px; }
+.home-side {
+  position: sticky;
+  top: 88px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  /* 侧栏内容超出视口时在自身内部滚动，不带动文章列表 */
+  max-height: calc(100vh - 108px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  padding-right: 4px;
+}
 .side-card { border: 1px solid var(--border); border-radius: 14px; padding: 18px; background: var(--surface); }
 .side-card h3 { margin: 0 0 14px; font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
 .side-about { display: flex; flex-direction: column; gap: 12px; }
