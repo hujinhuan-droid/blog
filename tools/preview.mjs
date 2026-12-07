@@ -4,6 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve("public");
+const STAMP = path.resolve(".version-stamp");
+// 预览直读 public/ 源文件，占位符在这里补上真实版本，避免调试时请求 /js/app.min.js?v=__ASSET_VERSION__
+const ASSET_VERSION = fs.existsSync(STAMP)
+  ? fs.readFileSync(STAMP, "utf8").trim()
+  : "preview";
 const MIME = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -146,7 +151,9 @@ const server = http.createServer((req, res) => {
     file = path.join(ROOT, "index.html");
   }
   const ext = path.extname(file).toLowerCase();
-  send(200, fs.readFileSync(file), MIME[ext] || "application/octet-stream");
+  let body = fs.readFileSync(file);
+  if (ext === ".html") body = Buffer.from(body.toString("utf8").replaceAll("__ASSET_VERSION__", ASSET_VERSION));
+  send(200, body, MIME[ext] || "application/octet-stream");
 });
 
 const PORT = Number(process.env.PORT) || 8899;

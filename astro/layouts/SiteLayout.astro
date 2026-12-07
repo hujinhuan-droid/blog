@@ -2,6 +2,7 @@
 /** 前台统一文档骨架：接管原 public/index.html 与 worker 的字符串注入。
  *  客户端脚本保持原样（渐进增强），服务端交付完整语义 HTML 与首屏数据。 */
 import { escHtmlS, absUrl, parseLinkLines } from "../../src/util";
+import { ASSET_VERSION } from "../../src/version.generated";
 import { serializeInitial } from "../lib/data";
 
 export interface Props {
@@ -34,7 +35,7 @@ const {
 } = Astro.props;
 
 const e = (s: unknown) => escHtmlS(String(s ?? ""));
-const V = "32";
+const V = ASSET_VERSION;
 const siteTitle = settings.site_title || "AI Agent 博客";
 const ogImage = image || absUrl(settings.og_image, canonical) || canonical.replace(/\/$/, "") + "/og-default.png";
 const brand = settings.site_logo

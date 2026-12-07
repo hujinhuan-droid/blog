@@ -10,3 +10,5 @@ tmp/
 .gen_covers/
 .astro/
 dist/
+src/version.generated.ts
+.version-stamp

@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
-import type { Env } from "./worker";
+import type { Env } from "./types";
 import { DB, incMeta, getSettings, listPosts, getPostBySlug, parseTags } from "./db";
 
 // ---------------- Gemini AI ----------------

@@ -1,20 +1,23 @@
 /// <reference types="@cloudflare/workers-types" />
-/** API 层（R26 阶段 1）：用 Hono 统一承载 API 入口、中间件与显式路由。
+/** API 层（R26 阶段 1 → P0-1 收敛完成）：Hono 统一承载入口、中间件与按域路由。
  *  设计约束：
- *  1. 业务 handler（handleApi）暂保持原样，未显式注册的路由全部由兼容兜底接管，契约零变更；
- *  2. 原 fetch 中的建表兜底 / 用户解析 / 写后失效 / 错误兜底集中为中间件，单一职责；
- *  3. 显式路由逐步从 handleApi 迁移，先迁健康检查、公开读取与登录态相关低风险路由。
+ *  1. worker.ts 只做「API / 文档 / 静态资源」三类分发，不再持有任何业务分支；
+ *  2. 建表兜底 / 用户解析 / 写后失效 / 错误兜底集中为中间件，单一职责；
+ *  3. routes/ 下按 posts / auth / admin / ai / site 分域，业务代码与入口零循环依赖。
  */
 import { Hono } from "hono";
-import {
-  currentUser, parseCookies, clearSessionCookie,
-} from "./auth";
+import { currentUser, parseCookies, clearSessionCookie } from "./auth";
 import { json, anonCache, isAdmin } from "./util";
 import { getSettings, listTags } from "./db";
 import { purgeEdgeCache } from "./cache";
-import { handleApi, type Env } from "./worker";
-
-type ApiBindings = { Bindings: Env; Variables: { user: any; schemaReady: boolean } };
+import type { Env } from "./types";
+import type { ApiHonoEnv } from "./routes/context";
+import { handleApi } from "./routes";
+import { postsRoutes } from "./routes/posts";
+import { authRoutes } from "./routes/auth";
+import { adminRoutes } from "./routes/admin";
+import { aiRoutes } from "./routes/ai";
+import { siteRoutes } from "./routes/site";
 
 let schema2faReady = false;
 
@@ -52,7 +55,7 @@ async function ensureSchema(env: Env): Promise<void> {
   } catch {}
 }
 
-export const apiApp = new Hono<ApiBindings>();
+export const apiApp = new Hono<ApiHonoEnv>();
 
 // 统一错误兜底：替代原 fetch 里的 try/catch，返回同构 JSON
 apiApp.onError((err) => json({ error: (err as any)?.message || "服务器错误" }, 500));
@@ -77,7 +80,7 @@ apiApp.use("/api/*", async (c, next) => {
   }
 });
 
-// ── 显式路由（已从 handleApi 迁移）──
+// ── 显式路由：公开读取与登录态（高频、无需建表业务分支）──
 
 apiApp.get("/api/health", () => json({ ok: true }));
 
@@ -96,9 +99,15 @@ apiApp.post("/api/auth/logout", async (c) => {
   return json({ ok: true }, 200, { "set-cookie": clearSessionCookie() });
 });
 
-// ── 兼容兜底：未迁移的 API 路由原样交给 handleApi，接口契约不变 ──
+// ── 按域路由：worker.ts 不再感知任何业务路径 ──
+apiApp.route("/api", postsRoutes);
+apiApp.route("/api", authRoutes);
+apiApp.route("/api", adminRoutes);
+apiApp.route("/api", aiRoutes);
+apiApp.route("/api", siteRoutes);
+
+// ── 兼容兜底：未匹配路径交给统一分发，返回与历史一致的 404 JSON ──
 apiApp.all("/api/*", (c) => {
-  const u = new URL(c.req.url);
-  const path = u.pathname.split("/").filter(Boolean);
-  return handleApi(c.req.raw, c.env, path, c.req.method, c.get("user"));
+  const seg = new URL(c.req.url).pathname.split("/").filter(Boolean);
+  return handleApi(c.req.raw, c.env, seg, c.req.method, c.get("user"));
 });

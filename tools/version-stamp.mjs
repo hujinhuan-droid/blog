@@ -1,0 +1,83 @@
+// 资源版本戳（P0-2）：一次生成、四处复用，彻底告别手工同步 v28/v29/v32。
+//
+//   prepare  生成 src/version.generated.ts（ASSET_VERSION）
+//   apply    把 public/index.html 与 public/sw.js 的 __ASSET_VERSION__ 占位符
+//            写入构建产物 dist/client/，不污染 public/ 源文件
+//
+// 版本 = Git 短提交号 + 前端源文件内容哈希。前者标识部署来源，后者保证本地
+// 未提交改动也会刷新 SW 缓存与 SSR 缓存 key，避免「部署了但仍是旧页面」。
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const GENERATED = path.join(ROOT, "src/version.generated.ts");
+const VERSION_FILE = path.join(ROOT, ".version-stamp");
+
+function walk(dir, out = []) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      if ([".git", "node_modules", "dist", ".wrangler", ".astro"].includes(ent.name)) continue;
+      walk(p, out);
+    } else if (ent.isFile() && !/\.min\.(js|css)$/.test(ent.name) && ent.name !== "version.generated.ts") {
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function computeVersion() {
+  let commit = "nogit";
+  try {
+    commit = execFileSync("git", ["rev-parse", "--short=8", "HEAD"], {
+      cwd: ROOT,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim() || "nogit";
+  } catch {}
+
+  const files = [
+    ...walk(path.join(ROOT, "src")),
+    ...walk(path.join(ROOT, "astro")),
+    ...walk(path.join(ROOT, "public")),
+    path.join(ROOT, "package.json"),
+    path.join(ROOT, "astro.config.mjs"),
+  ].filter((f) => fs.existsSync(f)).sort();
+
+  const hash = crypto.createHash("sha256");
+  for (const f of files) {
+    hash.update(path.relative(ROOT, f).replace(/\\/g, "/") + "\0");
+    hash.update(fs.readFileSync(f));
+    hash.update("\0");
+  }
+  return `${commit}-${hash.digest("hex").slice(0, 8)}`;
+}
+
+const mode = process.argv[2] || "prepare";
+if (mode === "prepare") {
+  const version = computeVersion();
+  fs.writeFileSync(
+    GENERATED,
+    `// 自动生成，请勿手改；由 tools/version-stamp.mjs 在每次构建前写入。\n` +
+    `export const ASSET_VERSION = ${JSON.stringify(version)};\n`
+  );
+  fs.writeFileSync(VERSION_FILE, version + "\n");
+  console.log(`资源版本戳: ${version}`);
+} else if (mode === "apply") {
+  const version = (fs.existsSync(VERSION_FILE) ? fs.readFileSync(VERSION_FILE, "utf8") : "").trim();
+  if (!version) throw new Error("缺少版本戳，请先运行 npm run version:stamp");
+  const clientDir = path.join(ROOT, "dist/client");
+  if (!fs.existsSync(clientDir)) throw new Error("dist/client 不存在，请在 astro build 之后执行 apply");
+  for (const name of ["index.html", "sw.js"]) {
+    const src = fs.readFileSync(path.join(ROOT, "public", name), "utf8");
+    const out = src.replaceAll("__ASSET_VERSION__", version);
+    if (out.includes("__ASSET_VERSION__")) throw new Error(`${name} 仍含未替换的占位符`);
+    fs.writeFileSync(path.join(clientDir, name), out);
+    console.log(`已写入 dist/client/${name} (${version})`);
+  }
+} else {
+  throw new Error("用法: node tools/version-stamp.mjs prepare|apply");
+}

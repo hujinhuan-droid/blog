@@ -2210,7 +2210,7 @@ function route() {
   if (!hash.startsWith("#/admin")) document.body.classList.remove("admin-mode");
   if (hash.startsWith("#/admin")) {
     // 管理后台脚本（压缩后约 116KB）仅后台需要，首次进入时按需加载，不再随读者首屏下载。
-    window.loadScriptOnce("/js/admin.min.js?v=" + (window.__ASSET_V || "24"))
+    window.loadScriptOnce("/js/admin.min.js?v=" + (window.__ASSET_V || "0"))
       .then(() => {
         // 加载期间用户可能已切走，仅当仍在后台路由时才渲染
         if (location.hash.startsWith("#/admin") && typeof window.renderAdmin === "function") window.renderAdmin();

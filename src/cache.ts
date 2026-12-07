@@ -1,4 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
+import { ASSET_VERSION } from "./version.generated";
+
 // Workers Cache 边缘缓存层：缓存「确定性公开响应」（feed / sitemap / robots / 爬虫 SSR），
 // 把读多写少的动态响应挡在 D1 查询之前，降低 TTFB 与数据库读压力。
 //
@@ -24,9 +26,10 @@ function enabled(): CacheStorage | null {
   }
 }
 
-/** 前端资源版本：升级静态资源时必须与 Astro SiteLayout 的 V 同步。
- * 纳入 SSR 缓存 key，确保部署新资源后不会继续下发旧版 HTML。 */
-export const SSR_CACHE_VERSION = "32";
+/** 前端资源版本：由构建时的 Git 提交 + 源文件哈希自动生成。
+ * SiteLayout / index.html / sw.js / SSR 缓存 key 全部读取同一个版本戳，
+ * 部署后不会再因手工漏改版本号而继续下发旧版 HTML。 */
+export const SSR_CACHE_VERSION = ASSET_VERSION;
 
 /** 缓存中已知的动态 key（用于发布后精确失效）；集中登记避免遗漏。 */
 export const DYNAMIC_KEYS = ["/feed.xml", "/sitemap.xml", "/robots.txt"] as const;

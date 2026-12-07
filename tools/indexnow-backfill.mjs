@@ -2,16 +2,16 @@
 // 用法：
 //   node tools/indexnow-backfill.mjs --dry-run   # 只统计并打印样例，不发起提交
 //   node tools/indexnow-backfill.mjs             # 正式提交
-// key 与 host 从 src/worker.ts 读取，避免与发布/更新时的单篇推送配置漂移。
+// key 与 host 从 src/site-notify.ts 读取，避免与发布/更新时的单篇推送配置漂移。
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const workerSrc = readFileSync(join(root, "src/worker.ts"), "utf8");
-const KEY = workerSrc.match(/const\s+INDEXNOW_KEY\s*=\s*"([^"]+)"/)?.[1];
-const HOST = workerSrc.match(/const\s+SITE_HOST\s*=\s*"([^"]+)"/)?.[1];
-if (!KEY || !HOST) throw new Error("无法从 src/worker.ts 读取 INDEXNOW_KEY / SITE_HOST");
+const notifySrc = readFileSync(join(root, "src/site-notify.ts"), "utf8");
+const KEY = notifySrc.match(/INDEXNOW_KEY\s*=\s*"([^"]+)"/)?.[1];
+const HOST = notifySrc.match(/SITE_HOST\s*=\s*"([^"]+)"/)?.[1];
+if (!KEY || !HOST) throw new Error("无法从 src/site-notify.ts 读取 INDEXNOW_KEY / SITE_HOST");
 
 const SITE = `https://${HOST}`;
 const dryRun = process.argv.includes("--dry-run");
