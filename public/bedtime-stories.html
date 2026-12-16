@@ -99,12 +99,41 @@ input[type=range]{flex:1;accent-color:#8b7ce0;height:4px}
   padding:7px 4px;font-size:12px;color:#4a3f7a;background:#fff}
 .song-card .song-cover{width:84px;height:84px}
 .song-title::before{content:'♪ ';color:#a88ce5}
-.song-body .song-cover{width:100%;height:200px;object-fit:cover;border-radius:16px;display:block;margin-bottom:16px}
-.lyric-card{background:rgba(255,255,255,.82);border-radius:18px;padding:14px 8px;box-shadow:0 6px 20px rgba(90,80,150,.1)}
-.lyric-line{padding:8px 14px;margin:2px 6px;border-radius:10px;font-size:15px;line-height:1.7;color:#8b86a6;transition:background .2s,color .2s}
-.lyric-line.active{background:#f0eaff;color:#5b4ea0;font-weight:600}
-.lyric-score{display:block;font-size:12px;letter-spacing:3px;color:#b48c2e;opacity:.7;margin-top:3px}
-.lyric-line.active .lyric-score{color:#a06fd0;opacity:1;font-weight:600}
+.song-body .song-cover{width:100%;height:200px;object-fit:cover;border-radius:16px;display:block;margin-bottom:16px;
+  border:2px solid rgba(255,255,255,.75);box-shadow:0 14px 40px rgba(100,70,190,.32)}
+/* 星空渐变歌词舞台 */
+.lyric-card{position:relative;overflow:hidden;border-radius:22px;padding:16px 10px;
+  background:linear-gradient(140deg,rgba(32,26,72,.97),rgba(62,42,122,.95) 46%,rgba(24,44,88,.97));
+  border:1px solid rgba(185,165,255,.38);
+  box-shadow:0 18px 44px rgba(64,44,134,.32),inset 0 1px 0 rgba(255,255,255,.14)}
+.lyric-card:before{content:'';position:absolute;inset:-60%;pointer-events:none;
+  background:conic-gradient(from 0deg,transparent 0%,rgba(138,104,255,.22) 12%,transparent 28%,rgba(255,126,190,.17) 45%,transparent 62%);
+  animation:lyricHalo 16s linear infinite}
+.lyric-scroll{position:relative;z-index:1;max-height:320px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(190,170,255,.55) transparent}
+.lyric-line{position:relative;padding:9px 14px;margin:3px 6px;border-radius:13px;
+  font-size:15px;line-height:1.7;color:rgba(206,214,255,.58);border:1px solid transparent;
+  transition:transform .35s ease,color .35s ease,background .35s ease,box-shadow .35s ease}
+.lyric-line.past{color:rgba(174,185,230,.36)}
+.lyric-line.active{transform:translateX(4px) scale(1.025);border-color:rgba(255,255,255,.5);
+  background:linear-gradient(90deg,rgba(255,137,190,.44),rgba(139,113,255,.58),rgba(91,205,255,.42),rgba(255,137,190,.44));
+  background-size:300% 100%;animation:lyricFlow 4s linear infinite,lyricPop .5s cubic-bezier(.2,.8,.3,1.2);
+  box-shadow:0 0 30px rgba(180,130,255,.6),inset 0 1px 0 rgba(255,255,255,.36)}
+.lyric-line.active:after{content:'';position:absolute;inset:0;border-radius:13px;pointer-events:none;
+  background:linear-gradient(115deg,transparent 32%,rgba(255,255,255,.3) 50%,transparent 68%);
+  background-size:260% 100%;animation:lyricShine 2.6s linear infinite}
+.lyric-line.active .lyric-text{font-weight:800;
+  background:linear-gradient(90deg,#fff7d6,#ff9ecf,#c5a8ff,#7ee9ff,#fff7d6);
+  background-size:300% 100%;-webkit-background-clip:text;background-clip:text;
+  color:transparent;-webkit-text-fill-color:transparent;animation:lyricFlow 4s linear infinite}
+.lyric-score{display:block;font-size:12px;letter-spacing:3px;color:rgba(255,217,138,.5);opacity:.8;margin-top:3px}
+.lyric-line.active .lyric-score{font-weight:700;opacity:1;
+  background:linear-gradient(90deg,#fff0b0,#ff9fd8,#86e8ff,#fff0b0);
+  background-size:300% 100%;-webkit-background-clip:text;background-clip:text;
+  color:transparent;-webkit-text-fill-color:transparent;animation:lyricFlow 3s linear infinite}
+@keyframes lyricFlow{0%{background-position:0% 50%}100%{background-position:300% 50%}}
+@keyframes lyricShine{0%{background-position:160% 0}100%{background-position:-160% 0}}
+@keyframes lyricHalo{to{transform:rotate(360deg)}}
+@keyframes lyricPop{0%{transform:translateX(0) scale(1)}60%{transform:translateX(6px) scale(1.04)}100%{transform:translateX(4px) scale(1.025)}}
 .song-hint{text-align:center;font-size:12px;color:#8b86a6;margin-top:12px}
 .audio-error{min-height:16px;font-size:12px;color:#b84b68;text-align:center;margin-bottom:6px}
 </style>
@@ -653,6 +682,13 @@ function songsView(){
   renderSongCards();
 }
 
+function ensureLyricVisible(idx){
+  const box=document.getElementById('lyricScroll'); if(!box) return;
+  const target=box.children[idx]; if(!target) return;
+  const top=target.offsetTop-box.clientHeight/2+target.offsetHeight/2;
+  if(box.scrollTo) box.scrollTo({top:Math.max(0,top),behavior:'smooth'});
+  else box.scrollTop=Math.max(0,top);
+}
 function ensureSongAudio(){
   if(audio) return;
   audio = new Audio(SONGS[activeSong].audio);
@@ -663,11 +699,17 @@ function ensureSongAudio(){
     const c = document.getElementById('songCur');
     if(c) c.textContent = fmt(audio.currentTime);
     let line = -1;
-    const times = SONGS[i].times;
+    const song = SONGS[activeSong];
+    const times = song.times;
     for(let k=0;k<times.length;k++){ if(audio.currentTime>=times[k][0] && audio.currentTime<times[k][1]){ line=k; break; } }
+    if(line===-1 && audio.currentTime>=song.duration) line=song.lines.length-1;
     if(line!==activeLine){
       activeLine = line;
-      document.querySelectorAll('.lyric-line').forEach((el,idx)=>el.classList.toggle('active', idx===line));
+      document.querySelectorAll('.lyric-line').forEach((el,idx)=>{
+        el.classList.toggle('active', idx===line);
+        el.classList.toggle('past', idx<line);
+      });
+      ensureLyricVisible(line);
     }
   };
   audio.onplay = ()=>{ playing=true; const b=document.getElementById('songPlay'); if(b) b.textContent='⏸'; };
@@ -681,10 +723,10 @@ function songView(i){
   app.innerHTML = '<button class="back" id="songBack">‹ 返回儿歌列表</button>'+
     '<div class="reader-top"><h2>♪ '+s.title+'</h2><button class="fav-btn'+(fav?' on':'')+'" id="songFavBtn">'+(fav?'♥ 已收藏':'♡ 收藏')+'</button></div>'+
     '<div class="song-body"><img class="song-cover" src="'+s.image+'" alt="插图">'+
-    '<div class="lyric-card">'+s.lines.map((t,k)=>{
+    '<div class="lyric-card"><div class="lyric-scroll" id="lyricScroll">'+s.lines.map((t,k)=>{
       var sc=(s.scores&&s.scores[k])?('<span class="lyric-score">♪ '+s.scores[k]+'</span>'):'';
-      return '<div class="lyric-line" data-k="'+k+'">'+t+sc+'</div>';
-    }).join('')+'</div>'+
+      return '<div class="lyric-line" data-k="'+k+'"><span class="lyric-text">'+t+'</span>'+sc+'</div>';
+    }).join('')+'</div></div>'+
     '<div class="song-hint" id="songHint">点下面的按钮开始播放</div></div>'+
     '<div class="player"><div class="row"><button class="play circle" id="songPlay">'+(playing?'⏸':'▶')+'</button>'+
     '<span class="time" id="songCur">'+(audio?fmt(audio.currentTime):'0:00')+'</span><input type="range" id="songSeek" min="0" max="100" value="'+(audio&&audio.duration?audio.currentTime/audio.duration*100:0)+'"><span class="time" id="songDur">'+fmt(s.duration)+'</span></div>'+
