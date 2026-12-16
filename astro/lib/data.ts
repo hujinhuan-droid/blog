@@ -5,7 +5,6 @@ import {
   listTags,
   getSettings,
   getPostBySlug,
-  parseTags,
   type PostRow,
 } from "../../src/db";
 import { cardOf } from "../../src/util";
@@ -48,10 +47,6 @@ export async function allTags(): Promise<Array<{ tag: string; count: number }>> 
   } catch {
     return [];
   }
-}
-
-export function tagsOf(post: PostRow): string[] {
-  return parseTags(post.tags);
 }
 
 export function baseOf(req: Request): string {

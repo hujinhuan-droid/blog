@@ -4,8 +4,13 @@
 //   apply    把 public/index.html 与 public/sw.js 的 __ASSET_VERSION__ 占位符
 //            写入构建产物 dist/client/，不污染 public/ 源文件
 //
-// 版本 = Git 短提交号 + 前端源文件内容哈希。前者标识部署来源，后者保证本地
-// 未提交改动也会刷新 SW 缓存与 SSR 缓存 key，避免「部署了但仍是旧页面」。
+// 版本 = Git 短提交号 + 渲染相关「源文件」内容哈希。前者标识部署来源，后者保证
+// 本地未提交改动也会刷新 SW 缓存与 SSR 缓存 key，避免「部署了但仍是旧页面」。
+//
+// 只哈希会影响页面输出的文件（src / astro / 前端 js·css 源码 / SPA 外壳 / SW /
+// 构建配置）。public 下的图片、音频、独立 HTML 页面是纯静态素材，不参与哈希——
+// 它们通过 SW 网络优先自行更新，改一首睡前故事不应让全站缓存失效。
+// min 产物由 assets 脚本从源码确定性生成，也不纳入（prepare 阶段它们可能还是旧的）。
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -42,7 +47,10 @@ function computeVersion() {
   const files = [
     ...walk(path.join(ROOT, "src")),
     ...walk(path.join(ROOT, "astro")),
-    ...walk(path.join(ROOT, "public")),
+    ...walk(path.join(ROOT, "public", "js")),
+    ...walk(path.join(ROOT, "public", "css")),
+    path.join(ROOT, "public", "index.html"),
+    path.join(ROOT, "public", "sw.js"),
     path.join(ROOT, "package.json"),
     path.join(ROOT, "astro.config.mjs"),
   ].filter((f) => fs.existsSync(f)).sort();

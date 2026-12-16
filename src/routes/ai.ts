@@ -8,7 +8,7 @@ import type { ApiContext } from "./context";
 import { contextOf, type ApiHonoEnv } from "./context";
 import { json, isAdmin, readJson } from "../util";
 import { listPosts, getPostById, updatePost, getSettings } from "../db";
-import { GEMINI_MODEL, callAI, callGemini, extractJsonArray, embedText, genCoverImage, buildCoverPrompt, cosine, upsertVector, parseEmbedding } from "../ai";
+import { GEMINI_MODEL, callAI, callGemini, callDeepSeek, callGeminiChat, resolveAiKeys, extractJsonArray, embedText, genCoverImage, buildCoverPrompt, cosine, upsertVector, parseEmbedding } from "../ai";
 import type { AiAction } from "../ai";
 
 export const aiRoutes = new Hono<ApiHonoEnv>();

@@ -176,11 +176,6 @@ export async function purgePost(db: DB, id: number): Promise<boolean> {
   return (r.meta?.changes ?? 0) > 0;
 }
 
-/** 回收站列表（管理员） */
-export async function listTrash(db: DB): Promise<PostRow[]> {
-  return listPosts(db, { admin: true, trash: true });
-}
-
 export async function createPost(
   db: DB,
   data: {
@@ -275,11 +270,6 @@ export async function listTags(
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 
-export async function deletePost(db: DB, id: number): Promise<boolean> {
-  const r = await db.prepare("DELETE FROM posts WHERE id = ?").bind(id).run();
-  return (r.meta?.changes ?? 0) > 0;
-}
-
 // ---------------- 用户 / 会话 ----------------
 
 export async function upsertGithubUser(
@@ -308,10 +298,6 @@ export async function upsertGithubUser(
     .bind(profile.github_id, profile.username, profile.avatar, profile.email, role, ts)
     .run();
   return (await db.prepare("SELECT * FROM users WHERE github_id = ?").bind(profile.github_id).first()) as UserRow;
-}
-
-export async function getUserById(db: DB, id: number): Promise<UserRow | null> {
-  return (await db.prepare("SELECT * FROM users WHERE id = ?").bind(id).first()) as UserRow | null;
 }
 
 export async function createSession(db: DB, userId: number, expiresAt?: number): Promise<string> {

@@ -174,7 +174,7 @@ async function callWorkersText(env: Env, system: string, userText: string): Prom
 }
 
 // 用 DeepSeek 文本模型生成文本（聊天补全 API）。优先于 Workers AI，失败自动回退。
-async function callDeepSeek(env: Env, system: string, userText: string, apiKey?: string): Promise<string> {
+export async function callDeepSeek(env: Env, system: string, userText: string, apiKey?: string): Promise<string> {
   const key = apiKey || env.DEEPSEEK_API_KEY;
   if (!key) throw new Error("未配置 DEEPSEEK_API_KEY 密钥");
   const resp = await fetch("https://api.deepseek.com/chat/completions", {
@@ -209,7 +209,7 @@ async function callDeepSeek(env: Env, system: string, userText: string, apiKey?:
 
 // 用 Gemini 文本模型做聊天式生成（与 callDeepSeek 同签名 system/userText），
 // 供 /ai/write、/ai/translate、/ai/ask 在服务商切换为 gemini 时复用。
-async function callGeminiChat(env: Env, system: string, userText: string, apiKey?: string, base?: string): Promise<string> {
+export async function callGeminiChat(env: Env, system: string, userText: string, apiKey?: string, base?: string): Promise<string> {
   const key = apiKey || env.GEMINI_API_KEY;
   if (!key) throw new Error("服务端未配置 GEMINI_API_KEY，请在 Cloudflare 设置该 secret");
   const baseUrl = (base || env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com").replace(/\/$/, "");
@@ -237,7 +237,7 @@ async function callGeminiChat(env: Env, system: string, userText: string, apiKey
 
 // 从设置/环境变量解析某服务商的 Key 列表（支持多 Key：换行或逗号分隔）。
 // DB 中保存的 Key 优先，其次回退到 Cloudflare secret（环境变量），两者共存。
-function resolveAiKeys(env: Env, provider: string, settings: Record<string, string>): string[] {
+export function resolveAiKeys(env: Env, provider: string, settings: Record<string, string>): string[] {
   const confKey = provider === "deepseek" ? "deepseek_api_key" : "gemini_api_key";
   const dbVal = (settings[confKey] || "").toString().trim();
   const dbKeys = dbVal ? dbVal.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean) : [];

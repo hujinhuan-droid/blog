@@ -51,12 +51,6 @@ export function escHtmlS(s: string): string {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 }
 
-// 判断请求是否来自爬虫 / 社交抓取（需要服务端预渲染，而非纯客户端 SPA）
-export function isCrawler(ua: string): boolean {
-  const s = (ua || "").toLowerCase();
-  return /(bot|spider|crawl|slurp|baiduspider|googlebot|bingbot|yandex|sogou|360spider|bytespider|duckduckbot|teoma|facebookexternalhit|twitterbot|discordbot|whatsapp|telegrambot|pinterest|linkedinbot|embedly|quora link|showyoubot|outbrain|pocket|slackbot|vkshare|w3c_validator|redditbot|applebot|semrush|ahrefs|mj12|dotbot|dataprovider|netcraft|rogerbot|developers\.google\.com)/.test(s);
-}
-
 // 把站内相对路径补成绝对 URL（OG / Twitter / JSON-LD 必须绝对地址）
 export function absUrl(u: string | undefined, base: string): string {
   const v = String(u || "").trim();

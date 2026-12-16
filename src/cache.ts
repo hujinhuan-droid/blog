@@ -114,7 +114,8 @@ export async function purgeEdgeCache(req: Request): Promise<void> {
     for (const k of DYNAMIC_KEYS) await deleteKey(origin, k);
     // 爬虫 SSR 变体：用前缀匹配删除命中项（首页 + 所有文章页）
     const cache = await cs.open(CACHE_NAME);
-    const keys = await cache.keys();
+    // Cache.keys() 是 Cloudflare Cache API 的扩展，workers-types 未声明，局部断言补全。
+    const keys = await (cache as Cache & { keys(): Promise<Request[]> }).keys();
     await Promise.all(
       keys
         .filter((r) => {
