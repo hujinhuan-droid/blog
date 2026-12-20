@@ -2,7 +2,8 @@
 //
 //   prepare  生成 src/version.generated.ts（ASSET_VERSION）
 //   apply    把 public/index.html 与 public/sw.js 的 __ASSET_VERSION__ 占位符
-//            写入构建产物 dist/client/，不污染 public/ 源文件
+//            写入构建产物（Astro 6: dist/client；Astro 7: .cloudflare/output/.../assets），
+//            不污染 public/ 源文件。自动探测产物布局，兼容两代 adapter。
 //
 // 版本 = Git 短提交号 + 渲染相关「源文件」内容哈希。前者标识部署来源，后者保证
 // 本地未提交改动也会刷新 SW 缓存与 SSR 缓存 key，避免「部署了但仍是旧页面」。
@@ -32,6 +33,25 @@ function walk(dir, out = []) {
     }
   }
   return out;
+}
+
+/**
+ * 定位含 index.html / sw.js 的静态产物目录。
+ * Astro 6 + @astrojs/cloudflare 13 → dist/client
+ * Astro 7 + @astrojs/cloudflare 15 → .cloudflare/output/v1/workers/default/assets
+ * 同时探测两者，避免升级 adapter 后版本戳写入旧目录导致占位符泄漏到线上。
+ */
+function findClientDir() {
+  const candidates = [
+    path.join(ROOT, ".cloudflare/output/v1/workers/default/assets"),
+    path.join(ROOT, "dist/client"),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, "index.html")) && fs.existsSync(path.join(dir, "sw.js"))) {
+      return dir;
+    }
+  }
+  throw new Error("未找到含 index.html/sw.js 的产物目录（已查找 .cloudflare/output 与 dist/client），请先运行 astro build");
 }
 
 function computeVersion() {
@@ -77,14 +97,14 @@ if (mode === "prepare") {
 } else if (mode === "apply") {
   const version = (fs.existsSync(VERSION_FILE) ? fs.readFileSync(VERSION_FILE, "utf8") : "").trim();
   if (!version) throw new Error("缺少版本戳，请先运行 npm run version:stamp");
-  const clientDir = path.join(ROOT, "dist/client");
-  if (!fs.existsSync(clientDir)) throw new Error("dist/client 不存在，请在 astro build 之后执行 apply");
+  const clientDir = findClientDir();
+  const rel = path.relative(ROOT, clientDir).replace(/\\/g, "/");
   for (const name of ["index.html", "sw.js"]) {
     const src = fs.readFileSync(path.join(ROOT, "public", name), "utf8");
     const out = src.replaceAll("__ASSET_VERSION__", version);
     if (out.includes("__ASSET_VERSION__")) throw new Error(`${name} 仍含未替换的占位符`);
     fs.writeFileSync(path.join(clientDir, name), out);
-    console.log(`已写入 dist/client/${name} (${version})`);
+    console.log(`已写入 ${rel}/${name} (${version})`);
   }
 } else {
   throw new Error("用法: node tools/version-stamp.mjs prepare|apply");

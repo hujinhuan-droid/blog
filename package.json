@@ -13,20 +13,23 @@
     "version:stamp": "node tools/version-stamp.mjs prepare",
     "version:apply": "node tools/version-stamp.mjs apply",
     "build": "npm run version:stamp && npm run check:types && npm run check:md-sync && npm run check:toc-sync && npm run check:template-sync && npm run assets && astro build && npm run version:apply",
-    "dev": "npm run build && wrangler dev --config dist/server/wrangler.json",
+    "dev": "cf dev",
     "minify:worker": "node tools/minify-worker.mjs",
-    "deploy": "npm run build && npm run minify:worker && wrangler deploy --config dist/server/wrangler.json",
+    "deploy": "npm run build && npm run minify:worker && cf deploy --prebuilt",
     "deploy:verify": "node tools/deploy-verify.mjs",
     "astro": "astro",
     "migrate:local": "wrangler d1 migrations apply ai-agent-blog --local",
-    "migrate:remote": "wrangler d1 migrations apply ai-agent-blog --remote"
+    "migrate:remote": "wrangler d1 migrations apply ai-agent-blog --remote",
+    "generate-types": "cf workers types"
   },
   "devDependencies": {
-    "@astrojs/cloudflare": "^13.7.0",
+    "@astrojs/cloudflare": "^15.0.0",
+    "@cloudflare/vite-plugin": "^2.0.0",
     "@cloudflare/workers-types": "^5.20261129.1",
-    "astro": "^6.4.8",
+    "astro": "^7.5.2",
+    "cf": "^1.2.0",
     "typescript": "^5.6.0",
-    "wrangler": "^4.169.1"
+    "wrangler": "^4.176.0"
   },
   "dependencies": {
     "hono": "^4.13.23"

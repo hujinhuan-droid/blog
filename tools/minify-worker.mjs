@@ -1,17 +1,31 @@
-// Worker 入口体积优化：Astro 的 SSR bundle 硬编码 minify:false（astro/dist/core/build/vite-build-config.js），
-// 用户配置的 vite.build.minify 对 SSR 无效，故在 astro build 之后对 dist/server 做二次 minify。
+// Worker 入口体积优化：Astro 的 SSR bundle 默认不压缩，故在 astro build 之后对 server bundle 做二次 minify。
+// 产物目录随 adapter 版本变化，自动探测：
+//   Astro 6 + @astrojs/cloudflare 13 → dist/server
+//   Astro 7 + @astrojs/cloudflare 15 → .cloudflare/output/v1/workers/default/bundle
 // 效果（字节口径复测）：worker-entry 749.7KB → 410.5KB（-45.2%），gzip 181.8KB → 125.5KB（-31%）；
 // views 中文密集 chunk 21.1KB → 18.4KB（-12.8%，其中 UTF-8 charset 贡献 -21.7% 的转义消除）；
 // 全部 server 870KB → 469KB（-46%），gzip 221KB → 156KB（-29%）。
 // 用法：node tools/minify-worker.mjs   （由 npm run deploy 自动调用）
-import { readdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync, statSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { transformSync } from "esbuild";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const serverDir = join(root, "dist/server");
+
+// 探测 server bundle 目录：优先新布局，回退旧布局。两者都以「含 entry.mjs」为判据。
+function findServerDir() {
+  const candidates = [
+    join(root, ".cloudflare/output/v1/workers/default/bundle"),
+    join(root, "dist/server"),
+  ];
+  for (const dir of candidates) {
+    if (existsSync(join(dir, "entry.mjs"))) return dir;
+  }
+  throw new Error("未找到含 entry.mjs 的 server bundle 目录（已查找 .cloudflare/output 与 dist/server）");
+}
+const serverDir = findServerDir();
 const chunksDir = join(serverDir, "chunks");
 
 function walk(dir) {

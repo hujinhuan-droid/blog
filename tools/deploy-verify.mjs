@@ -2,8 +2,9 @@
 //   node tools/deploy-verify.mjs                 检查授权 → 部署 → 线上核对 → 真机抽检
 //   node tools/deploy-verify.mjs --skip-audit   跳过耗时较长的真机抽检
 //
-// 背景：Wrangler OAuth refresh token 被撤销后，本地部署必须由账号持有者在浏览器完成一次
-// `npx wrangler login`。授权恢复后无需再手工逐项 curl，本脚本把部署与全部回归一次跑完。
+// 背景：Cloudflare 授权失效后，本地部署必须由账号持有者在浏览器完成一次
+// `npx cf auth login`（或设置 CLOUDFLARE_API_TOKEN）。授权恢复后无需再手工逐项 curl，
+// 本脚本把部署与全部回归一次跑完。
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -32,10 +33,10 @@ const get = async (p, headers = {}) => {
 
 async function main() {
   // 1) 授权
-  const who = run("npx wrangler whoami", 180000);
+  const who = run("npx cf auth whoami", 180000);
   if (who.status !== 0) {
-    console.error("\n授权未恢复：请先在 PowerShell 执行 `cd C:\\Users\\hujin\\blog; npx wrangler login`，");
-    console.error("在浏览器中完成授权后重新运行本脚本（或 npm run deploy:verify）。");
+    console.error("\n授权未恢复：请先在 PowerShell 执行 `cd C:\\Users\\hujin\\blog; npx cf auth login`，");
+    console.error("在浏览器中完成授权（或设置 CLOUDFLARE_API_TOKEN）后重新运行本脚本（或 npm run deploy:verify）。");
     process.exit(2);
   }
 

@@ -3,8 +3,12 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2022"],
-    "types": ["@cloudflare/workers-types"],
+    "lib": [
+      "ES2022"
+    ],
+    "types": [
+      "@cloudflare/workers-types"
+    ],
     "allowJs": false,
     "checkJs": false,
     "strict": false,
@@ -17,6 +21,14 @@
     "noUnusedLocals": true,
     "noUnusedParameters": false
   },
-  "include": ["src/**/*.ts", "astro/**/*.ts"],
-  "exclude": ["node_modules", "dist", "src/version.generated.ts"]
+  "include": [
+    "src/**/*.ts",
+    "astro/**/*.ts",
+    "./.cloudflare/types/index.d.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/version.generated.ts"
+  ]
 }
