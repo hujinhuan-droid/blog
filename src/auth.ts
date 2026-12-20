@@ -3,6 +3,7 @@
 import { UserRow, DB, createSession, upsertGithubUser, getSettings } from "./db";
 
 const SESSION_COOKIE = "sid";
+const OAUTH_STATE_COOKIE = "oauth_state";
 const PBKDF2_ITERATIONS = 100_000;
 const PBKDF2_PEPPER = "ai-agent-blog::login"; // 固定盐，防止相同密码在多处哈希一致
 
@@ -13,6 +14,11 @@ export interface AuthEnv {
   ADMIN_USERNAME?: string;
   ADMIN_PASSWORD?: string;
   APP_URL?: string;
+}
+
+/** 请求是否来自 HTTPS：线上 CF 边缘为 https，本地 wrangler dev / preview 为 http。 */
+export function isSecureRequest(req: Request): boolean {
+  return new URL(req.url).protocol === "https:" || req.headers.get("cf-visitor")?.includes('"scheme":"https"') === true;
 }
 
 export function parseCookies(req: Request): Record<string, string> {
@@ -29,12 +35,25 @@ export function parseCookies(req: Request): Record<string, string> {
   return out;
 }
 
-export function sessionCookie(token: string, maxAge = 60 * 60 * 24 * 30): string {
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}`;
+// Secure 标志：线上 HTTPS 必须带；本地 wrangler dev / preview 是 http，带了会导致浏览器拒绝写入 cookie。
+// 由调用方按请求协议决定是否追加，默认带 Secure（生产安全优先），本地调用显式传 false。
+const secureFlag = (secure: boolean) => (secure ? "; Secure" : "");
+
+export function sessionCookie(token: string, maxAge = 60 * 60 * 24 * 30, secure = true): string {
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${secureFlag(secure)}`;
 }
 
-export function clearSessionCookie(): string {
-  return `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`;
+export function clearSessionCookie(secure = true): string {
+  return `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secureFlag(secure)}`;
+}
+
+// OAuth state：一次性随机串，写 HttpOnly cookie，回调时比对，防登录 CSRF。
+export function oauthStateCookie(state: string, secure = true): string {
+  return `${OAUTH_STATE_COOKIE}=${encodeURIComponent(state)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=600${secureFlag(secure)}`;
+}
+
+export function clearOauthStateCookie(secure = true): string {
+  return `${OAUTH_STATE_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secureFlag(secure)}`;
 }
 
 export async function currentUser(req: Request, env: AuthEnv): Promise<UserRow | null> {
@@ -49,14 +68,21 @@ export async function currentUser(req: Request, env: AuthEnv): Promise<UserRow |
 }
 
 /** 生成 GitHub 授权跳转地址；未配置 OAuth 时返回 null（前端改用密码登录） */
-export function githubAuthorizeUrl(env: AuthEnv): string | null {
+export function githubAuthorizeUrl(env: AuthEnv, state?: string): string | null {
   if (!env.GITHUB_CLIENT_ID || !env.APP_URL) return null;
   const params = new URLSearchParams({
     client_id: env.GITHUB_CLIENT_ID,
     redirect_uri: `${env.APP_URL.replace(/\/$/, "")}/api/auth/callback`,
     scope: "read:user",
   });
+  if (state) params.set("state", state);
   return `https://github.com/login/oauth/authorize?${params.toString()}`;
+}
+
+/** 生成一次性 OAuth state（128bit 随机串） */
+export function newOAuthState(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export async function exchangeGithubCode(code: string, env: AuthEnv): Promise<UserRow> {
@@ -206,7 +232,7 @@ export interface LoginResult {
   cookie: string;
 }
 
-export async function startSession(env: AuthEnv, user: UserRow): Promise<LoginResult> {
+export async function startSession(env: AuthEnv, user: UserRow, secure = true): Promise<LoginResult> {
   // 会话有效期：读取 settings.session_ttl（天），为空或 <=0 时默认 30 天（保持旧行为）
   let ttlDays = 30;
   try {
@@ -216,5 +242,5 @@ export async function startSession(env: AuthEnv, user: UserRow): Promise<LoginRe
   } catch {}
   const expiresAt = Date.now() + ttlDays * 86400000;
   const token = await createSession(env.DB, user.id, expiresAt);
-  return { user, token, cookie: sessionCookie(token, ttlDays * 86400) };
+  return { user, token, cookie: sessionCookie(token, ttlDays * 86400, secure) };
 }

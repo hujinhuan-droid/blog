@@ -6,7 +6,7 @@
  *  3. routes/ 下按 posts / auth / admin / ai / site 分域，业务代码与入口零循环依赖。
  */
 import { Hono } from "hono";
-import { currentUser, parseCookies, clearSessionCookie } from "./auth";
+import { currentUser, parseCookies, clearSessionCookie, isSecureRequest } from "./auth";
 import { json, anonCache, isAdmin } from "./util";
 import { getSettings, listTags } from "./db";
 import { purgeEdgeCache } from "./cache";
@@ -57,8 +57,11 @@ async function ensureSchema(env: Env): Promise<void> {
 
 export const apiApp = new Hono<ApiHonoEnv>();
 
-// 统一错误兜底：替代原 fetch 里的 try/catch，返回同构 JSON
-apiApp.onError((err) => json({ error: (err as any)?.message || "服务器错误" }, 500));
+// 统一错误兜底：详细错误只写服务端日志，客户端只拿到通用文案，避免泄露内部错误/DB 结构。
+apiApp.onError((err, c) => {
+  console.error("[api] unhandled error", c.req.method, new URL(c.req.url).pathname, err);
+  return json({ error: "服务器内部错误，请稍后重试" }, 500);
+});
 
 // 建表兜底：仅 API 请求需要，集中于此
 apiApp.use("/api/*", async (c, next) => {
@@ -96,7 +99,7 @@ apiApp.get("/api/auth/me", (c) => {
 apiApp.post("/api/auth/logout", async (c) => {
   const token = parseCookies(c.req.raw)["sid"];
   if (token) await c.env.DB.prepare("DELETE FROM sessions WHERE token = ?").bind(token).run();
-  return json({ ok: true }, 200, { "set-cookie": clearSessionCookie() });
+  return json({ ok: true }, 200, { "set-cookie": clearSessionCookie(isSecureRequest(c.req.raw)) });
 });
 
 // ── 按域路由：worker.ts 不再感知任何业务路径 ──

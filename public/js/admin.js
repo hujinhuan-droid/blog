@@ -2287,9 +2287,9 @@ async function renderSettings() {
 
     <fieldset class="set-group">
       <legend>⑬ 登录安全（失败锁定）</legend>
-      <p class="muted">按「IP + 用户名」统计密码错误次数，超限后临时锁定登录，防止暴力破解。</p>
+      <p class="muted">按「IP + 用户名」统计密码错误次数，超限后临时锁定登录，防止暴力破解。默认开启，取消勾选可关闭。</p>
       <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">
-        <input type="checkbox" id="s-login_lock_enabled" ${s.login_lock_enabled === "1" ? "checked" : ""} /> 启用登录失败锁定
+        <input type="checkbox" id="s-login_lock_enabled" ${s.login_lock_enabled !== "0" ? "checked" : ""} /> 启用登录失败锁定
       </label>
       <label style="margin-top:14px">最大失败次数（达到后锁定，默认 5）</label>
       <input type="number" id="s-login_max_attempts" min="1" max="50" value="${escHtml(s.login_max_attempts || "5")}" />

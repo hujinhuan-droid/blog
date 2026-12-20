@@ -8,16 +8,21 @@ import type { ApiContext } from "./context";
 import { contextOf, type ApiHonoEnv } from "./context";
 import { json, isAdmin, readJson } from "../util";
 import { getSettings, logAudit } from "../db";
-import { githubAuthorizeUrl, exchangeGithubCode, passwordLogin, verifyPassword, ensureAdminAccount, changePassword, startSession } from "../auth";
+import { githubAuthorizeUrl, exchangeGithubCode, passwordLogin, verifyPassword, ensureAdminAccount, changePassword, startSession, newOAuthState, oauthStateCookie, clearOauthStateCookie, isSecureRequest, parseCookies } from "../auth";
 import { generateSecret, verifyTotp, otpauthUrl, generateBackupCodes, hashBackupCode, consumeBackupCode, newChallenge } from "../totp";
 
 export const authRoutes = new Hono<ApiHonoEnv>();
 
 export async function handleAuth({ req, env, seg, method, user }: ApiContext): Promise<Response | undefined> {
 if (method === "GET" && seg.length === 3 && seg[1] === "auth" && seg[2] === "login") {
-  const url = githubAuthorizeUrl(env);
+  const state = newOAuthState();
+  const url = githubAuthorizeUrl(env, state);
   if (!url) return json({ error: "未配置 GitHub OAuth，请使用密码登录" }, 400);
-  return new Response(null, { status: 302, headers: { location: url } });
+  const secure = isSecureRequest(req);
+  return new Response(null, {
+    status: 302,
+    headers: { location: url, "set-cookie": oauthStateCookie(state, secure) },
+  });
 }
 
 if (method === "POST" && seg.length === 3 && seg[1] === "auth" && seg[2] === "login") {
@@ -25,11 +30,11 @@ if (method === "POST" && seg.length === 3 && seg[1] === "auth" && seg[2] === "lo
   // 账号密码登录（主路径）
   if (body.username && body.password) {
     await ensureAdminAccount(env);
-    // —— 登录失败锁定（可配置，默认关闭；表缺失时安全降级为不锁定） ——
+    // —— 登录失败锁定（默认开启，仅显式 "0" 关闭；表缺失时安全降级为不锁定） ——
     let lockOn = false, maxAttempts = 5, lockMinutes = 15, key = "";
     try {
       const ls = await getSettings(env.DB);
-      lockOn = ls.login_lock_enabled === "1";
+      lockOn = ls.login_lock_enabled !== "0";
       maxAttempts = Math.max(1, parseInt(ls.login_max_attempts || "", 10) || 5);
       lockMinutes = Math.max(1, parseInt(ls.login_lock_minutes || "", 10) || 15);
     } catch {}
@@ -73,14 +78,19 @@ if (method === "POST" && seg.length === 3 && seg[1] === "auth" && seg[2] === "lo
         return json({ error: "两步验证暂时不可用，请稍后重试" }, 503);
       }
     }
-    const s = await startSession(env, u);
+    const s = await startSession(env, u, isSecureRequest(req));
     await logAudit(env.DB, { actor: u.username, action: "login", target: "password" });
     return json({ user: s.user }, 200, { "set-cookie": s.cookie });
   }
   // GitHub OAuth 跳转（兜底）
-  const url = githubAuthorizeUrl(env);
+  const state = newOAuthState();
+  const url = githubAuthorizeUrl(env, state);
   if (!url) return json({ error: "未配置 GitHub OAuth，请使用账号密码登录" }, 400);
-  return new Response(null, { status: 302, headers: { location: url } });
+  const secure = isSecureRequest(req);
+  return new Response(null, {
+    status: 302,
+    headers: { location: url, "set-cookie": oauthStateCookie(state, secure) },
+  });
 }
 
 // GitHub OAuth 回调
@@ -88,15 +98,25 @@ if (method === "GET" && seg.length === 3 && seg[1] === "auth" && seg[2] === "cal
   const url = new URL(req.url);
   const code = url.searchParams.get("code");
   if (!code) return json({ error: "缺少 code" }, 400);
-  try {
-    const u = await exchangeGithubCode(code, env);
-    const s = await startSession(env, u);
+  // 登录 CSRF 防护：回调 state 必须与跳转时写入的 cookie 一致，且一次性消费。
+  const state = url.searchParams.get("state");
+  const savedState = parseCookies(req)["oauth_state"];
+  const secure = isSecureRequest(req);
+  if (!state || !savedState || state !== savedState) {
     return new Response(null, {
       status: 302,
-      headers: { location: "/#/admin", "set-cookie": s.cookie },
+      headers: { location: "/#/admin?error=oauth_state_mismatch", "set-cookie": clearOauthStateCookie(secure) },
     });
-  } catch (e: any) {
-    return json({ error: e.message || "GitHub 登录失败" }, 400);
+  }
+  try {
+    const u = await exchangeGithubCode(code, env);
+    const s = await startSession(env, u, secure);
+    const headers = new Headers({ location: "/#/admin" });
+    headers.append("set-cookie", s.cookie);
+    headers.append("set-cookie", clearOauthStateCookie(secure));
+    return new Response(null, { status: 302, headers });
+  } catch {
+    return json({ error: "GitHub 登录失败" }, 400);
   }
 }
 
@@ -132,7 +152,7 @@ if (method === "POST" && seg.length === 4 && seg[1] === "auth" && seg[2] === "lo
   }
   if (!ok) return json({ error: "验证码或备用码不正确" }, 401);
   try { await env.DB.prepare("DELETE FROM login_2fa_challenges WHERE challenge = ?").bind(ch).run(); } catch {}
-  const s = await startSession(env, urow);
+  const s = await startSession(env, urow, isSecureRequest(req));
   await logAudit(env.DB, { actor: urow.username, action: "login", target: "2fa:" + via });
   return json({ user: s.user }, 200, { "set-cookie": s.cookie });
 }
