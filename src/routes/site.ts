@@ -97,16 +97,19 @@ if (method === "POST" && seg.length === 2 && seg[1] === "view") {
   try {
     await env.DB.prepare("INSERT INTO views_daily (day, views) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET views = views + 1").bind(day).run();
   } catch {}
-  // 访问明细：供后台按来源 / 设备 / 落地页筛选趋势
+  // 访问明细：供后台按来源 / 设备 / 落地页筛选趋势 + 访问质量（回访 / 停留时长）
+  let logId = 0;
   try {
     const ua = req.headers.get("user-agent") || "";
     const selfHost = new URL(req.url).hostname.toLowerCase();
     const { source, referer } = classifySource(req.headers.get("referer") || "", selfHost);
     const visitor = await visitorHash((req.headers.get("cf-connecting-ip") || "") + "|" + ua);
-    await env.DB
-      .prepare("INSERT INTO visit_log (day, ts, slug, path, device, source, referer, visitor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(day, now, slug, String(body.path || "").slice(0, 200), classifyDevice(ua), source, referer, visitor)
+    const isReturn = body.is_return === true || body.is_return === 1 ? 1 : 0;
+    const ins = await env.DB
+      .prepare("INSERT INTO visit_log (day, ts, slug, path, device, source, referer, visitor, is_return) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(day, now, slug, String(body.path || "").slice(0, 200), classifyDevice(ua), source, referer, visitor, isReturn)
       .run();
+    try { logId = Number((ins as any)?.meta?.last_row_id) || 0; } catch {}
     // 低频清理：只保留最近 180 天明细，避免 D1 无限增长
     if (Math.random() < 0.01) {
       await env.DB.prepare("DELETE FROM visit_log WHERE day < ?")
@@ -114,7 +117,19 @@ if (method === "POST" && seg.length === 2 && seg[1] === "view") {
     }
   } catch {}
   const r = (await env.DB.prepare("SELECT views FROM posts WHERE slug = ?").bind(slug).first()) as any;
-  return json({ views: r ? Number(r.views) || 0 : 0 });
+  return json({ views: r ? Number(r.views) || 0 : 0, logId });
+}
+
+// 停留时长补报：pagehide 时 sendBeacon 携带 logId 与秒数，按主键更新，不重复计数。
+if (method === "POST" && seg.length === 3 && seg[1] === "view" && seg[2] === "duration") {
+  const body = await readJson(req);
+  const logId = Number(body.logId) || 0;
+  const duration = Math.max(0, Math.min(86400, Math.round(Number(body.duration) || 0)));
+  if (!logId) return json({ error: "缺少 logId" }, 400);
+  try {
+    await env.DB.prepare("UPDATE visit_log SET duration = ? WHERE id = ?").bind(duration, logId).run();
+  } catch {}
+  return json({ ok: true });
 }
 
 // 点赞 / 收藏计数与切换
@@ -518,6 +533,7 @@ siteRoutes.all("/settings", run);
 siteRoutes.all("/settings/*", run);
 siteRoutes.all("/upload", run);
 siteRoutes.all("/view", run);
+siteRoutes.all("/view/duration", run);
 siteRoutes.all("/reactions", run);
 siteRoutes.all("/stats", run);
 siteRoutes.all("/search", run);

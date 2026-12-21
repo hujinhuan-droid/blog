@@ -1780,20 +1780,39 @@ function showResumeBar(detail, p) {
 }
 
 // 阅读量上报（每会话只报一次，避免刷新虚高）
+// 访问质量：首次访问判定为「新访客」，之后为「回访」；停留时长在 pagehide 时用 beacon 补报。
+let VIEW_QUALITY = null; // { slug, logId, start }
 function reportView(slug) {
   try {
     const k = "view:" + slug;
     if (sessionStorage.getItem(k)) return;
     sessionStorage.setItem(k, "1");
   } catch {}
-  api("/view", { method: "POST", body: JSON.stringify({ slug, path: location.pathname + location.hash }) })
+  let isReturn = 0;
+  try {
+    isReturn = localStorage.getItem("blog-visited") === "1" ? 1 : 0;
+    localStorage.setItem("blog-visited", "1");
+  } catch {}
+  const start = Date.now();
+  api("/view", { method: "POST", body: JSON.stringify({ slug, path: location.pathname + location.hash, is_return: isReturn }) })
     .then((r) => r.json())
     .then((d) => {
       const elv = document.getElementById("postViews");
       if (elv && d.views != null) elv.textContent = t("views", d.views);
+      if (d.logId) VIEW_QUALITY = { slug, logId: d.logId, start };
     })
     .catch(() => {});
 }
+// pagehide 补报停留时长：sendBeacon 保证离开页面时请求能发出
+window.addEventListener("pagehide", () => {
+  if (!VIEW_QUALITY) return;
+  const seconds = Math.min(86400, Math.round((Date.now() - VIEW_QUALITY.start) / 1000));
+  try {
+    const blob = new Blob([JSON.stringify({ logId: VIEW_QUALITY.logId, duration: seconds })], { type: "application/json" });
+    navigator.sendBeacon("/api/view/duration", blob);
+  } catch {}
+  VIEW_QUALITY = null;
+});
 
 // 点赞 / 收藏：计数展示 + 切换（匿名用 localStorage 持久化 user_key）
 function reactionUserKey() {

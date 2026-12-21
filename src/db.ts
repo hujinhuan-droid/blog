@@ -902,6 +902,10 @@ export interface TrafficResult {
   devices: Array<{ name: string; cnt: number }>;
   sources: Array<{ name: string; cnt: number }>;
   landing: Array<{ slug: string; title: string; cnt: number }>;
+  // 访问质量（0016）：随访问自然积累，旧数据无这些字段时为 0 / null。
+  returning: number;   // 回访访客数（is_return=1）
+  avgDuration: number | null; // 平均停留秒数（仅统计已上报 duration>0 的记录）
+  bounceRate: number | null;  // 跳出率 %（duration 在 1..9 秒视为跳出；duration=0 未上报不计入）
   options: {
     devices: string[];
     sources: string[];
@@ -936,6 +940,7 @@ export async function getTrafficStats(db: DB, opts: TrafficOptions = {}): Promis
   const empty = (): TrafficResult => ({
     days, from, legacy: false, total: 0, unique: 0, peak: 0, avg: 0, activeDays: 0,
     series: [], devices: [], sources: [], landing: [],
+    returning: 0, avgDuration: null, bounceRate: null,
     options: { devices: [], sources: [], slugs: [] },
   });
 
@@ -963,6 +968,27 @@ export async function getTrafficStats(db: DB, opts: TrafficOptions = {}): Promis
     const sum = (await db
       .prepare(`SELECT COUNT(*) AS pv, COUNT(DISTINCT NULLIF(visitor,'')) AS uv FROM visit_log WHERE ${main.sql}`)
       .bind(...main.args).first()) as any;
+
+    // 访问质量：回访数 / 平均停留 / 跳出率。缺列时降级为 null，不影响主统计。
+    let quality: { returning: number; avgDuration: number | null; bounceRate: number | null } = {
+      returning: 0, avgDuration: null, bounceRate: null,
+    };
+    try {
+      const q = await db
+        .prepare(`SELECT
+            COALESCE(SUM(CASE WHEN is_return = 1 THEN 1 ELSE 0 END), 0) AS returning,
+            COUNT(CASE WHEN duration > 0 THEN 1 END) AS measured,
+            COALESCE(AVG(CASE WHEN duration > 0 THEN duration END), 0) AS avg_sec,
+            COALESCE(SUM(CASE WHEN duration BETWEEN 1 AND 9 THEN 1 ELSE 0 END), 0) AS bounces
+          FROM visit_log WHERE ${main.sql}`)
+        .bind(...main.args).first() as any;
+      const measured = Number(q?.measured) || 0;
+      quality = {
+        returning: Number(q?.returning) || 0,
+        avgDuration: measured ? Math.round(Number(q?.avg_sec) || 0) : null,
+        bounceRate: measured ? Math.round(((Number(q?.bounces) || 0) / measured) * 100) : null,
+      };
+    } catch {}
 
     const { results: dayRows } = await db
       .prepare(`SELECT day, COUNT(*) AS pv, COUNT(DISTINCT NULLIF(visitor,'')) AS uv FROM visit_log WHERE ${main.sql} GROUP BY day ORDER BY day`)
@@ -1011,6 +1037,9 @@ export async function getTrafficStats(db: DB, opts: TrafficOptions = {}): Promis
       landing: ((landRows || []) as any[]).map((r) => ({
         slug: String(r.slug || ""), title: String(r.title || r.slug || ""), cnt: Number(r.cnt) || 0,
       })),
+      returning: quality.returning,
+      avgDuration: quality.avgDuration,
+      bounceRate: quality.bounceRate,
       options: {
         devices: ((optDev || []) as any[]).map((r) => String(r.device || "")).filter(Boolean),
         sources: ((optSrc || []) as any[]).map((r) => String(r.source || "")).filter(Boolean),

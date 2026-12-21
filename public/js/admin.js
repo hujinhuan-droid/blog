@@ -2898,7 +2898,11 @@ function drawTrafficBody(body) {
       <div class="plus-stat"><b>${d.unique || 0}</b><span>独立访客 UV</span></div>
       <div class="plus-stat"><b>${d.activeDays || 0}</b><span>有访问天数</span></div>
       <div class="plus-stat"><b>${d.peak || 0}</b><span>单日峰值</span></div>
+      <div class="plus-stat"><b>${d.returning || 0}</b><span>回访访客</span></div>
+      <div class="plus-stat"><b>${d.avgDuration == null ? "—" : fmtDuration(d.avgDuration)}</b><span>平均停留</span></div>
+      <div class="plus-stat${(d.bounceRate || 0) >= 50 ? " is-warn" : ""}"><b>${d.bounceRate == null ? "—" : d.bounceRate + "%"}</b><span>跳出率</span></div>
     </div>
+    ${d.avgDuration == null ? `<p class="plus-note">访问质量数据（回访 / 停留 / 跳出率）随新增访问逐步积累，旧访问没有这些指标。</p>` : ""}
     <h3 class="tf-h3">每日浏览趋势${d.days > 30 ? "（可横向滚动）" : ""}</h3>
     <div class="tf-chart"><div class="ss-chart" style="${d.days > 30 ? `min-width:${d.days * 15}px` : ""}">${bars}</div></div>
     <div class="tf-grid">
@@ -3239,6 +3243,14 @@ async function renderTagManager() {
   };
 
   paint();
+}
+
+/** 停留秒数格式化：<60s 显示秒，否则显示「X 分 Y 秒」。 */
+function fmtDuration(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s < 60) return s + "秒";
+  const m = Math.floor(s / 60), r = s % 60;
+  return r ? `${m}分${r}秒` : `${m}分钟`;
 }
 
 /* ── 定时发布 ───────────────────────────────────────────────────────────── */

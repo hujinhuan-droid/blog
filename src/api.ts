@@ -20,6 +20,7 @@ import { aiRoutes } from "./routes/ai";
 import { siteRoutes } from "./routes/site";
 
 let schema2faReady = false;
+let schemaVisitReady = false;
 
 /** 兜底建表（幂等）：与迁移 0012/0013/0014/0015 等价，避免迁移未 apply 时接口失败。 */
 async function ensureSchema(env: Env): Promise<void> {
@@ -53,6 +54,16 @@ async function ensureSchema(env: Env): Promise<void> {
       "CREATE INDEX IF NOT EXISTS idx_visit_slug ON visit_log (slug, day);"
     );
   } catch {}
+  // 0016 访问质量字段：迁移未 apply 时也幂等补齐，避免上报/聚合因缺列失败
+  if (!schemaVisitReady) {
+    try {
+      const cols = await env.DB.prepare("PRAGMA table_info(visit_log)").all() as any;
+      const names = new Set((cols.results || []).map((c: any) => String(c.name)));
+      if (!names.has("duration")) await env.DB.exec("ALTER TABLE visit_log ADD COLUMN duration INTEGER NOT NULL DEFAULT 0");
+      if (!names.has("is_return")) await env.DB.exec("ALTER TABLE visit_log ADD COLUMN is_return INTEGER NOT NULL DEFAULT 0");
+      schemaVisitReady = true;
+    } catch {}
+  }
 }
 
 export const apiApp = new Hono<ApiHonoEnv>();
