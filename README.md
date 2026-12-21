@@ -7,39 +7,43 @@
 
 | 层 | 技术 |
 |----|------|
-| 前端 GUI | 原生 HTML/CSS/JS 单页应用（读者端 + 管理后台），无需打包 |
-| 后端 | Cloudflare Worker（`src/worker.ts`，手写路由） |
+| 前台 | Astro 7 SSR + 真 hydration（`astro/`，首屏跳过重绘） |
+| 后端 | Hono 分域路由（`src/routes/`）+ Cloudflare Worker 入口（`src/worker.ts`，薄分发） |
 | 数据库 | Cloudflare D1（SQLite） |
 | 图床 | Cloudflare R2 |
+| AI | Workers AI + Vectorize（文章语义检索） |
 | 鉴权 | GitHub OAuth（第一个登录用户自动成为管理员），可选密码登录便于本地调试 |
+| 部署 | Cloudflare 统一 CLI `cf`（Astro 7 链路，`cf deploy --prebuilt`） |
 
 ## 目录结构
 
 ```
 .
-├── wrangler.toml          # 部署配置（Pages + Worker + D1 + R2 + assets）
-├── package.json
-├── migrations/
-│   └── 0001_init.sql       # 建表 + 示例文章
+├── cloudflare.config.ts    # 部署配置（Worker + D1 + R2 + Vectorize + AI + assets）
+├── astro/                  # Astro 前台页面与 SSR 数据层
 ├── src/
-│   ├── db.ts               # D1 数据访问层
-│   ├── auth.ts             # GitHub OAuth + 会话
-│   └── worker.ts           # API 路由 + SPA 回退
-└── public/                 # 前端 GUI
-    ├── index.html
-    ├── css/style.css
-    └── js/{markdown,app,admin}.js
+│   ├── worker.ts           # Worker 薄入口（API / Astro / 静态资源分发）
+│   ├── api.ts              # Hono app 装配
+│   ├── routes/             # 分域路由：posts / auth / admin / ai / site
+│   ├── db.ts / auth.ts / ai.ts / cache.ts / util.ts
+│   └── types.ts / site-notify.ts
+├── public/                 # 静态资源（前端 JS/CSS、SW、manifest）
+├── migrations/             # D1 建表 + 示例文章
+├── tools/                  # 构建/校验/部署脚本（版本戳、minify、同步门禁）
+└── package.json
 ```
 
 ## 本地运行
 
 ```bash
-npm install                 # 安装 wrangler
+npm install                 # 安装依赖（astro / cf / wrangler / hono）
 npm run migrate:local       # 初始化本地 D1（建表 + 示例文章）
-npm run dev                 # 启动，默认 http://localhost:8787
+npm run dev                 # cf dev，默认 http://localhost:8787
 ```
 
-打开 http://localhost:8787 即可看到读者端；点右上角「登录」进入管理后台。
+首次使用 `cf dev` 需先登录（二选一）：在项目根 `.env` 里写 `CLOUDFLARE_API_TOKEN=xxx`，或执行 `npx cf auth login` 走浏览器授权。
+
+打开终端提示的地址（默认 http://localhost:8787）即可看到读者端；点右上角「登录」进入管理后台。
 
 ### 本地调试管理员（无需 GitHub OAuth）
 
@@ -62,29 +66,32 @@ npm run dev
    wrangler secret put GITHUB_CLIENT_ID
    wrangler secret put GITHUB_CLIENT_SECRET
    ```
-3. 改 `wrangler.toml` 里 `APP_URL` 为你的域名，并填好 `database_id`。
+3. 改 `cloudflare.config.ts` 里 `APP_URL` 为你的域名（D1 / R2 / Vectorize 绑定同在该文件配置）。
 4. 第一个用 GitHub 登录的用户自动成为管理员。
 
 ## 部署到 Cloudflare
 
-一键部署（推荐，已附带 `scripts/deploy.sh`）：
+前置准备（一次性）：
+
+1. 在项目根 `.env` 写入 `CLOUDFLARE_API_TOKEN=xxx`（已被 gitignore，不会提交），或执行 `npx cf auth login` 走浏览器授权。
+2. 确认 `cloudflare.config.ts` 里的 D1 / R2 / Vectorize 资源已创建（id / name 见该文件）。首次新建资源可执行 `bash scripts/deploy.sh`。
+3. 迁移线上 D1（建表 + 示例文章）：`npm run migrate:remote`。
+
+日常发布只需一条命令：
+
+```bash
+npm run deploy
+```
+
+它会自动完成：版本戳 → 类型/同步门禁 → 构建 → Worker 压缩 → `cf deploy --prebuilt`（跳过内置 build，保留自定义版本戳与压缩）。部署后可用 `npm run deploy:verify` 做线上回归。
+
+### 首次建资源脚本
 
 ```bash
 bash scripts/deploy.sh
 ```
 
-脚本自动完成：安装依赖 → `wrangler login` → 建 R2 桶 → 建 D1 库并回填 id → 迁移数据库 → `wrangler deploy`。
-
-手动分步：
-
-```bash
-npm install
-npx wrangler login
-npx wrangler r2 bucket create ai-agent-blog-images
-npx wrangler d1 create ai-agent-blog      # 把输出的 id 填回 wrangler.toml 的 database_id
-npm run migrate:remote                    # 初始化线上 D1（建表 + 示例文章）
-npm run deploy                            # 部署 Worker + 静态前端
-```
+脚本完成：安装依赖 → `cf` 认证检查 → 建 R2 桶 → 建 D1 库 → 迁移数据库 → 部署。D1 id 需按脚本提示填进 `cloudflare.config.ts`。
 
 ### 配置管理员登录（二选一）
 
@@ -92,7 +99,7 @@ npm run deploy                            # 部署 Worker + 静态前端
 - **GitHub OAuth（正式）**：
   1. github.com/settings/developers 新建 OAuth App，回调 `https://你的域名/api/auth/callback`
   2. `npx wrangler secret put GITHUB_CLIENT_ID` 与 `npx wrangler secret put GITHUB_CLIENT_SECRET`
-  3. 把 `wrangler.toml` 的 `APP_URL` 改成你的域名，再 `npm run deploy`
+  3. 确认 `cloudflare.config.ts` 中 `APP_URL` 为你的域名，再 `npm run deploy`
   4. 第一个用 GitHub 登录的用户自动成为管理员。
 
 ## 关于「替换旧项目」
