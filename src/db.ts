@@ -976,7 +976,7 @@ export async function getTrafficStats(db: DB, opts: TrafficOptions = {}): Promis
     try {
       const q = await db
         .prepare(`SELECT
-            COALESCE(SUM(CASE WHEN is_return = 1 THEN 1 ELSE 0 END), 0) AS returning,
+            COALESCE(SUM(CASE WHEN is_return = 1 THEN 1 ELSE 0 END), 0) AS ret_cnt,
             COUNT(CASE WHEN duration > 0 THEN 1 END) AS measured,
             COALESCE(AVG(CASE WHEN duration > 0 THEN duration END), 0) AS avg_sec,
             COALESCE(SUM(CASE WHEN duration BETWEEN 1 AND 9 THEN 1 ELSE 0 END), 0) AS bounces
@@ -984,7 +984,7 @@ export async function getTrafficStats(db: DB, opts: TrafficOptions = {}): Promis
         .bind(...main.args).first() as any;
       const measured = Number(q?.measured) || 0;
       quality = {
-        returning: Number(q?.returning) || 0,
+        returning: Number(q?.ret_cnt) || 0,
         avgDuration: measured ? Math.round(Number(q?.avg_sec) || 0) : null,
         bounceRate: measured ? Math.round(((Number(q?.bounces) || 0) / measured) * 100) : null,
       };
