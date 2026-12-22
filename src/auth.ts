@@ -88,24 +88,43 @@ export function newOAuthState(): string {
 export async function exchangeGithubCode(code: string, env: AuthEnv): Promise<UserRow> {
   const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      "user-agent": "ai-agent-blog-oauth",
+    },
     body: JSON.stringify({
       client_id: env.GITHUB_CLIENT_ID,
       client_secret: env.GITHUB_CLIENT_SECRET,
       code,
     }),
   });
-  const tokenJson = (await tokenRes.json()) as { access_token?: string };
-  if (!tokenJson.access_token) throw new Error("GitHub 授权失败：未获取到 access_token");
+  const tokenText = await tokenRes.text();
+  let tokenJson: { access_token?: string; error?: string; error_description?: string };
+  try {
+    tokenJson = JSON.parse(tokenText);
+  } catch {
+    throw new Error("GitHub token 端点返回异常 (HTTP " + tokenRes.status + ")");
+  }
+  if (!tokenJson.access_token) {
+    throw new Error("GitHub 授权失败 (HTTP " + tokenRes.status + ")：" + (tokenJson.error_description || tokenJson.error || "未获取到 access_token"));
+  }
   const userRes = await fetch("https://api.github.com/user", {
-    headers: { authorization: `Bearer ${tokenJson.access_token}`, accept: "application/json" },
+    headers: {
+      authorization: `Bearer ${tokenJson.access_token}`,
+      accept: "application/json",
+      "user-agent": "ai-agent-blog-oauth",
+      "x-github-api-version": "2022-11-28",
+    },
   });
-  const gh = (await userRes.json()) as {
-    id: number;
-    login: string;
-    avatar_url: string;
-    email: string | null;
-  };
+  const userText = await userRes.text();
+  let gh: { id: number; login: string; avatar_url: string; email: string | null };
+  try {
+    gh = JSON.parse(userText);
+  } catch {
+    throw new Error("GitHub 用户信息端点返回异常 (HTTP " + userRes.status + ")");
+  }
+  if (!gh?.id) throw new Error("GitHub 用户信息无效 (HTTP " + userRes.status + ")：" + (userText.slice(0, 200)));
   return upsertGithubUser(env.DB, {
     github_id: String(gh.id),
     username: gh.login,

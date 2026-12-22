@@ -58,16 +58,23 @@ npm run dev
 
 ### 启用 GitHub OAuth（线上/正式）
 
+本站已配置 GitHub OAuth（OAuth App: AI Agent Blog），登录页默认走 GitHub 授权：
+
 1. 在 https://github.com/settings/developers 新建 OAuth App
-   - Homepage URL: 你的域名
-   - Authorization callback URL: `https://你的域名/api/auth/callback`
-2. 设置密钥：
+   - Homepage URL: `https://hujinhuan.cc.cd`
+   - Authorization callback URL: `https://hujinhuan.cc.cd/api/auth/callback`
+2. 设置密钥（用新的 `cf` CLI，旧 `wrangler secret put` 已不适用）：
    ```bash
-   wrangler secret put GITHUB_CLIENT_ID
-   wrangler secret put GITHUB_CLIENT_SECRET
+   npx cf workers secrets update GITHUB_CLIENT_ID --type secret_text --text '<client-id>' --worker ai-agent-blog
+   npx cf workers secrets update GITHUB_CLIENT_SECRET --type secret_text --text '<client-secret>' --worker ai-agent-blog
    ```
-3. 改 `cloudflare.config.ts` 里 `APP_URL` 为你的域名（D1 / R2 / Vectorize 绑定同在该文件配置）。
-4. 第一个用 GitHub 登录的用户自动成为管理员。
+   查看已有密钥：`npx cf workers secrets list --worker ai-agent-blog`
+3. `cloudflare.config.ts` 里 `APP_URL` 需为你的域名（D1 / R2 / Vectorize 绑定同在该文件配置）。
+4. 管理员判定：`users` 表首个 GitHub 登录用户自动成为 admin；若表内已有 admin（如密码登录创建的），需把该 GitHub ID 预绑定到 admin 行，否则新登录会落成 member：
+   ```sql
+   UPDATE users SET github_id='<你的 GitHub user id>' WHERE id=<admin 行 id> AND role='admin';
+   ```
+5. 排错：token 端点缺 `User-Agent` 会被 GitHub 拒绝（返回纯文本而非 JSON），代码里两个 GitHub fetch 均已带 `user-agent` 并做健壮解析。短期反复登录可能触发 GitHub 滥用检测（HTTP 522 / Request forbidden），等待十分钟后单点重试即可。
 
 ## 部署到 Cloudflare
 
