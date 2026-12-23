@@ -122,7 +122,7 @@ Astro.response.headers.set("X-Frame-Options", "SAMEORIGIN");
         <Fragment set:html={footerExtra} />
       </div>
     </footer>
-    <script src={`/js/icons.min.js?v=${V}`}></script>
+    <script is:inline src={`/js/icons.min.js?v=${V}`}></script>
     <script is:inline>
       (function () {
         var refresh = function () { if (window.lucide) window.lucide.createIcons(); };
@@ -137,8 +137,8 @@ Astro.response.headers.set("X-Frame-Options", "SAMEORIGIN");
         window.addEventListener("hashchange", refresh);
       })();
     </script>
-    <script src={`/js/markdown.min.js?v=${V}`}></script>
-    <script src={`/js/app.min.js?v=${V}`}></script>
+    <script is:inline src={`/js/markdown.min.js?v=${V}`}></script>
+    <script is:inline src={`/js/app.min.js?v=${V}`}></script>
     {stats && <Fragment set:html={stats} />}
   </body>
 </html>
