@@ -7,8 +7,8 @@ import type { Context } from "hono";
 import type { ApiContext } from "./context";
 import { contextOf, type ApiHonoEnv } from "./context";
 import { json, isAdmin, readJson } from "../util";
-import { listPosts, getPostById, updatePost, getSettings } from "../db";
-import { GEMINI_MODEL, callAI, callGemini, callDeepSeek, callGeminiChat, resolveAiKeys, extractJsonArray, embedText, genCoverImage, buildCoverPrompt, cosine, upsertVector, parseEmbedding } from "../ai";
+import { listPosts, getPostById, updatePost, getSettings, getAiSummary, saveAiSummary, deleteAiSummary } from "../db";
+import { GEMINI_MODEL, callAI, callGemini, callDeepSeek, callGeminiChat, resolveAiKeys, extractJsonArray, embedText, genCoverImage, buildCoverPrompt, cosine, upsertVector, parseEmbedding, generateAiSummary } from "../ai";
 import type { AiAction } from "../ai";
 
 export const aiRoutes = new Hono<ApiHonoEnv>();
@@ -324,6 +324,78 @@ if (method === "POST" && seg.length === 3 && seg[1] === "ai" && seg[2] === "test
   const [workers, deepseek, gemini] = await Promise.all([testWorkers(), testDeepSeek(), testGemini()]);
   return json({ workers, deepseek, gemini });
 }
+// ── 功能 1：AI 一句话摘要 + 关键要点（构建/发布期生成，运行时零 AI 调用）──
+// 单篇生成 / 重新生成（管理员）
+if (method === "POST" && seg.length === 3 && seg[1] === "ai" && seg[2] === "summary") {
+  if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
+  const body = await readJson(req);
+  const id = Number(body.id);
+  if (!Number.isInteger(id) || id <= 0) return json({ error: "无效文章 id" }, 400);
+  const post = await getPostById(env.DB, id, { admin: true });
+  if (!post) return json({ error: "文章不存在" }, 404);
+  const summary = await generateAiSummary(env, post.title, post.content);
+  const saved = await saveAiSummary(env.DB, id, summary);
+  return json({ ok: true, id, ...saved });
+}
+
+// 批量生成（管理员）：默认只补缺失摘要，force=1 时全部重算；单次上限 10 篇避免超时
+if (method === "POST" && seg.length === 4 && seg[1] === "ai" && seg[2] === "summary" && seg[3] === "batch") {
+  if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
+  const body = await readJson(req);
+  const force = body.force === true || body.force === 1 || body.force === "1";
+  const limit = Math.min(10, Math.max(1, Number(body.limit) || 10));
+  let ids: number[] = Array.isArray(body.ids)
+    ? body.ids.map((x: any) => Number(x)).filter((x: number) => Number.isInteger(x) && x > 0)
+    : [];
+  if (!ids.length) {
+    const posts = await listPosts(env.DB, { admin: true });
+    ids = posts.filter((p) => p.status === "published" && !p.deleted_at).map((p) => p.id);
+  }
+  const results: any[] = [];
+  for (const id of ids) {
+    if (results.length >= limit) break;
+    const post = await getPostById(env.DB, id, { admin: true });
+    if (!post) { results.push({ id, ok: false, error: "文章不存在" }); continue; }
+    const existing = await getAiSummary(env.DB, id);
+    if (!force && existing && existing.tldr) { results.push({ id, ok: true, skipped: true }); continue; }
+    try {
+      const summary = await generateAiSummary(env, post.title, post.content);
+      const saved = await saveAiSummary(env.DB, id, summary);
+      results.push({ id, ok: true, ...saved });
+    } catch (e: any) {
+      results.push({ id, ok: false, error: e?.message || "生成失败" });
+    }
+  }
+  return json({ ok: results.filter((r) => r.ok).length, total: results.length, results });
+}
+
+// 手动编辑摘要（管理员）
+if (method === "PUT" && seg.length === 3 && seg[1] === "ai" && seg[2] === "summary") {
+  if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
+  const body = await readJson(req);
+  const id = Number(body.id);
+  if (!Number.isInteger(id) || id <= 0) return json({ error: "无效文章 id" }, 400);
+  const post = await getPostById(env.DB, id, { admin: true });
+  if (!post) return json({ error: "文章不存在" }, 404);
+  const tldr = String(body.tldr || "").trim();
+  const points = Array.isArray(body.points)
+    ? body.points.map((x: any) => String(x || "").trim()).filter(Boolean)
+    : String(body.points || "").split(/\n+/).map((x) => x.trim()).filter(Boolean);
+  if (!tldr && !points.length) return json({ error: "摘要内容与要点不能同时为空" }, 400);
+  const saved = await saveAiSummary(env.DB, id, { tldr, points, model: "manual" });
+  return json({ ok: true, id, ...saved });
+}
+
+// 删除摘要（管理员）
+if (method === "DELETE" && seg.length === 3 && seg[1] === "ai" && seg[2] === "summary") {
+  if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
+  const body = await readJson(req);
+  const id = Number(body.id ?? new URL(req.url).searchParams.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return json({ error: "无效文章 id" }, 400);
+  await deleteAiSummary(env.DB, id);
+  return json({ ok: true });
+}
+
   return undefined;
 }
 

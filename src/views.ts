@@ -434,8 +434,21 @@ export function neighborsSkeletonHtml(): string {
 
 export type PostView = PostCard & {
   ai_notes?: string;
+  ai_summary?: { tldr?: string; points?: string[]; model?: string; updated_at?: number } | null;
   updated_at?: unknown;
 };
+
+/** 文章页 AI 速读卡片（TL;DR + 关键要点），与 app.js 逐字同构；无摘要时输出空串 */
+export function aiSummaryHtml(p: PostView): string {
+  const s = p && p.ai_summary;
+  if (!s || (!s.tldr && !(s.points || []).length)) return "";
+  const points = (s.points || []).filter(Boolean).slice(0, 5);
+  return `<section class="ai-summary" aria-label="AI 摘要">
+      <div class="ai-summary-head"><i data-lucide="sparkles"></i> AI 速读</div>
+      ${s.tldr ? `<p class="ai-summary-tldr">${escHtml(s.tldr)}</p>` : ""}
+      ${points.length ? `<ul class="ai-summary-points">${points.map((x) => `<li>${escHtml(x)}</li>`).join("")}</ul>` : ""}
+    </section>`;
+}
 export type PostPageOpts = {
   post: PostView;
   settings: Record<string, string>;
@@ -493,6 +506,7 @@ export function postDetailHtml(opts: PostPageOpts): string {
           <span class="post-views" id="postViews"></span>
         </div>
       </header>
+      ${aiSummaryHtml(p)}
       ${inlineHtml}
       ${coverHtml}
       <div class="content" id="postContent">${contentHtml}</div>

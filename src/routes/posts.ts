@@ -7,8 +7,8 @@ import type { Context } from "hono";
 import type { ApiContext } from "./context";
 import { contextOf, type ApiHonoEnv } from "./context";
 import { json, anonCache, isAdmin, readJson, cardOf } from "../util";
-import { listPosts, getPostBySlug, getPostById, createPost, updatePost, softDeletePost, restorePost, purgePost, logAudit, snapshotRevision, listRevisions, getRevision, restoreRevision } from "../db";
-import { embedText, upsertVector } from "../ai";
+import { listPosts, getPostBySlug, getPostById, createPost, updatePost, softDeletePost, restorePost, purgePost, logAudit, snapshotRevision, listRevisions, getRevision, restoreRevision, getAiSummary, saveAiSummary } from "../db";
+import { embedText, upsertVector, generateAiSummary } from "../ai";
 import { submitIndexNow, fireWebhooks, SITE_HOST } from "../site-notify";
 
 export const postsRoutes = new Hono<ApiHonoEnv>();
@@ -60,6 +60,16 @@ if (method === "POST" && seg.length === 2 && seg[1] === "posts") {
   if (emb && (row as any)?.slug) {
     await upsertVector(env, (row as any).slug, emb, { title: (row as any).title, tags: (row as any).tags, cover: (row as any).cover });
   }
+  // 发布期生成 AI 摘要（best-effort，失败不影响发布；手动传入 ai_summary 时优先尊重）
+  if ((body.status || "draft") === "published" && (row as any)?.id) {
+    try {
+      const existing = await getAiSummary(env.DB, (row as any).id);
+      if (!existing?.tldr) {
+        const summary = await generateAiSummary(env, (row as any).title, (row as any).content);
+        await saveAiSummary(env.DB, (row as any).id, summary);
+      }
+    } catch {}
+  }
   if ((body.status || "draft") === "published" && (row as any)?.slug) {
     await submitIndexNow(env, [`https://${SITE_HOST}/post/${(row as any).slug}`]);
     await fireWebhooks(env, row);
@@ -100,6 +110,16 @@ if (seg.length === 3 && seg[1] === "posts" && seg[2] !== "bulk") {
     // Vectorize 双写：仅当本次确实重算了 embedding
     if (emb && row?.slug) {
       await upsertVector(env, row.slug, emb, { title: row.title, tags: row.tags, cover: row.cover });
+    }
+    // 正文或标题变更时刷新 AI 摘要（手动编辑过的摘要保留，不覆盖；best-effort）
+    if (willEdit && row && row.status === "published") {
+      try {
+        const existing = await getAiSummary(env.DB, id);
+        if (!existing || existing.model !== "manual") {
+          const summary = await generateAiSummary(env, row.title, row.content);
+          await saveAiSummary(env.DB, id, summary);
+        }
+      } catch {}
     }
     if (row && row.status === "published") {
       await submitIndexNow(env, [`https://${SITE_HOST}/post/${row.slug}`]);

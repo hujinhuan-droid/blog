@@ -743,6 +743,7 @@ async function renderPostsTable() {
     <button class="btn" id="merge-similar"><i data-lucide="tags"></i> 合并同类文章</button>
     <button class="btn" id="batch-notes" disabled><i data-lucide="bot"></i> 批量 AI 备注</button>
     <button class="btn" id="batch-tags" disabled><i data-lucide="tags"></i> 批量 AI 分类</button>
+    <button class="btn" id="batch-summary" disabled><i data-lucide="sparkles"></i> 批量 AI 速读</button>
     <div class="bulk-bar" id="bulkBar" style="display:none">
       <span class="bulk-info">已选 <b id="bulkCount">0</b> 篇：</span>
       <button class="btn btn-sm" data-act="publish">发布</button>
@@ -792,6 +793,7 @@ async function renderPostsTable() {
 
   const batchBtn = document.getElementById("batch-notes");
   const batchTagsBtn = document.getElementById("batch-tags");
+  const batchSummaryBtn = document.getElementById("batch-summary");
   const reindexBtn = document.getElementById("reindex");
   const mergeBtn = document.getElementById("merge-similar");
   if (mergeBtn) mergeBtn.onclick = () => { location.hash = "#/admin/merge"; };
@@ -802,6 +804,8 @@ async function renderPostsTable() {
     batchBtn.innerHTML = n ? `<i data-lucide="bot"></i> 批量 AI 备注(${n})` : `<i data-lucide="bot"></i> 批量 AI 备注`;
     batchTagsBtn.disabled = n === 0;
     batchTagsBtn.innerHTML = n ? `<i data-lucide="tags"></i> 批量 AI 分类(${n})` : `<i data-lucide="tags"></i> 批量 AI 分类`;
+    batchSummaryBtn.disabled = n === 0;
+    batchSummaryBtn.innerHTML = n ? `<i data-lucide="sparkles"></i> 批量 AI 速读(${n})` : `<i data-lucide="sparkles"></i> 批量 AI 速读`;
     const bar = document.getElementById("bulkBar");
     if (bar) {
       bar.style.display = n ? "inline-flex" : "none";
@@ -851,6 +855,31 @@ async function renderPostsTable() {
     } finally {
       batchTagsBtn.disabled = false;
       batchTagsBtn.textContent = old;
+    }
+  };
+  batchSummaryBtn.onclick = async () => {
+    const ids = [...app.querySelectorAll(".row-sel:checked")].map((cb) => Number(cb.dataset.id));
+    if (!ids.length) return;
+    batchSummaryBtn.disabled = true;
+    const old = batchSummaryBtn.innerHTML;
+    let done = 0, failed = 0;
+    try {
+      for (let i = 0; i < ids.length; i += 10) {
+        batchSummaryBtn.textContent = `生成中 ${Math.min(i + 10, ids.length)}/${ids.length}…`;
+        const res = await api("/ai/summary/batch", { method: "POST", body: JSON.stringify({ ids: ids.slice(i, i + 10), force: true }) });
+        const r = await res.json().catch(() => ({}));
+        if (!res.ok) { failed += ids.slice(i, i + 10).length; continue; }
+        done += r.ok || 0;
+        failed += (r.results || []).filter((x) => !x.ok).length;
+      }
+      toast(`AI 速读完成：${done} 成功${failed ? ` / ${failed} 失败` : ""}`);
+      renderPostsTable();
+    } catch {
+      toast("请求异常");
+    } finally {
+      batchSummaryBtn.disabled = false;
+      batchSummaryBtn.innerHTML = old;
+      updateBatchBtn();
     }
   };
   const bulkBar = document.getElementById("bulkBar");
@@ -1212,6 +1241,15 @@ async function renderEditor(slug) {
     <div id="ai-result" class="ai-result" style="display:none;"></div>
     <label>AI 备注（保存文章时一并存入）</label>
     <textarea id="f-ai-notes" placeholder="点击「AI 生成备注」自动生成，或手动填写">${post && post.ai_notes ? post.ai_notes : ""}</textarea>
+    <label>文章页 AI 速读（TL;DR + 关键要点，保存文章时一并存入）</label>
+    <div class="ai-summary-edit">
+      <input type="text" id="f-summary-tldr" placeholder="一句话摘要（60–110 字）" value="${post && post.ai_summary && post.ai_summary.tldr ? escHtml(post.ai_summary.tldr) : ""}" />
+      <textarea id="f-summary-points" placeholder="关键要点，每行一条（3–5 条）">${post && post.ai_summary && Array.isArray(post.ai_summary.points) ? escHtml(post.ai_summary.points.join("\n")) : ""}</textarea>
+      <div style="display:flex; gap:8px; margin-top:6px">
+        <button class="btn btn-sm" id="ai-gen-summary" type="button"><i data-lucide="sparkles"></i> AI 生成速读</button>
+        <span class="muted" style="font-size:12px;align-self:center">发布/更新正文时自动刷新；手动编辑后不会被覆盖</span>
+      </div>
+    </div>
     <label>插入图片（上传到 R2）</label>
     <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap">
       <input type="file" id="f-image" accept="image/*" />
@@ -1808,6 +1846,26 @@ async function renderEditor(slug) {
   bindTranslateButton("en");
   bindTranslateButton("zht");
 
+  // 文章页 AI 速读：生成后回填到编辑框（保存文章时一并写入 D1）
+  const genSummaryBtn = document.getElementById("ai-gen-summary");
+  if (genSummaryBtn) {
+    genSummaryBtn.onclick = async () => {
+      if (!post) return toast("请先保存文章，再生成速读摘要");
+      genSummaryBtn.disabled = true;
+      const old = genSummaryBtn.innerHTML;
+      genSummaryBtn.textContent = "生成中…";
+      try {
+        const res = await api("/ai/summary", { method: "POST", body: JSON.stringify({ id: post.id }) });
+        const r = await res.json().catch(() => ({}));
+        if (!res.ok) return toast(r.error || "生成失败");
+        document.getElementById("f-summary-tldr").value = r.tldr || "";
+        document.getElementById("f-summary-points").value = (r.points || []).join("\n");
+        toast("AI 速读已生成，点保存写入");
+      } catch { toast("请求异常"); }
+      finally { genSummaryBtn.disabled = false; genSummaryBtn.innerHTML = old; }
+    };
+  }
+
   // 历史版本：打开版本面板（仅已有文章）
   const revBtn = document.getElementById("open-revisions");
   if (revBtn && post) {
@@ -1832,6 +1890,16 @@ async function renderEditor(slug) {
     const opt = { method: post ? "PUT" : "POST", body: JSON.stringify(payload) };
     const res = post ? await api("/posts/" + post.id, opt) : await api("/posts", opt);
     if (res.ok) {
+      // 文章页 AI 速读：编辑框有内容时一并保存（标记为 manual，避免后续正文更新覆盖）
+      const sTldr = document.getElementById("f-summary-tldr")?.value.trim() || "";
+      const sPoints = document.getElementById("f-summary-points")?.value.trim() || "";
+      const savedId = post ? post.id : (await res.json().catch(() => ({}))).id;
+      if (savedId && (sTldr || sPoints)) {
+        await api("/ai/summary", {
+          method: "PUT",
+          body: JSON.stringify({ id: savedId, tldr: sTldr, points: sPoints.split(/\n+/).map((x) => x.trim()).filter(Boolean) }),
+        }).catch(() => {});
+      }
       // 保存成功：清除自动草稿
       try { localStorage.removeItem(draftKey); } catch {}
       toast("已保存");

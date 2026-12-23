@@ -591,6 +591,30 @@ body.dark .ai-notes-mini .ai-notes-body::after {
   background: linear-gradient(to bottom, transparent, var(--surface));
 }
 
+/* 功能 1：文章页 AI 速读卡片（TL;DR + 关键要点） */
+.ai-summary {
+  margin: 18px 0 22px;
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border));
+  border-left: 3px solid var(--primary);
+  border-radius: 10px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 8%, var(--surface)), color-mix(in srgb, var(--primary) 3%, var(--surface)));
+  padding: 14px 18px;
+}
+.ai-summary-head {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 700; color: var(--primary-dark);
+  letter-spacing: .4px; margin-bottom: 8px;
+}
+.ai-summary-head svg { width: 14px; height: 14px; }
+.ai-summary-tldr { margin: 0 0 8px; font-size: 14px; line-height: 1.7; color: var(--text); font-weight: 500; }
+.ai-summary-points { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
+.ai-summary-points li { font-size: 13px; line-height: 1.65; color: var(--muted); }
+.ai-summary-points li::marker { color: var(--primary); }
+body.dark .ai-summary {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 16%, var(--surface)), color-mix(in srgb, var(--primary) 8%, var(--surface)));
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+}
+
 body.dark .comment-item { background: transparent; }
 
 /* ---------- 标签 ---------- */

@@ -21,6 +21,7 @@ import { siteRoutes } from "./routes/site";
 
 let schema2faReady = false;
 let schemaVisitReady = false;
+let schemaSummaryReady = false;
 
 /** 兜底建表（幂等）：与迁移 0012/0013/0014/0015 等价，避免迁移未 apply 时接口失败。 */
 async function ensureSchema(env: Env): Promise<void> {
@@ -62,6 +63,13 @@ async function ensureSchema(env: Env): Promise<void> {
       if (!names.has("duration")) await env.DB.exec("ALTER TABLE visit_log ADD COLUMN duration INTEGER NOT NULL DEFAULT 0");
       if (!names.has("is_return")) await env.DB.exec("ALTER TABLE visit_log ADD COLUMN is_return INTEGER NOT NULL DEFAULT 0");
       schemaVisitReady = true;
+    } catch {}
+  }
+  // 0017 AI 摘要表：迁移未 apply 时同样幂等建立
+  if (!schemaSummaryReady) {
+    try {
+      await env.DB.exec("CREATE TABLE IF NOT EXISTS ai_summary (post_id INTEGER PRIMARY KEY, tldr TEXT NOT NULL DEFAULT '', points TEXT NOT NULL DEFAULT '[]', model TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0)");
+      schemaSummaryReady = true;
     } catch {}
   }
 }

@@ -18,6 +18,60 @@ export interface PostRow {
   updated_at: number;
   deleted_at: number | null;
   author_id: number | null;
+  ai_summary?: AiSummary | null;
+}
+
+/** 功能 1：文章页 AI 一句话摘要 + 关键要点 */
+export interface AiSummary {
+  tldr: string;
+  points: string[];
+  model: string;
+  updated_at: number;
+}
+
+export async function getAiSummary(db: DB, postId: number): Promise<AiSummary | null> {
+  try {
+    const row = (await db.prepare("SELECT * FROM ai_summary WHERE post_id = ?").bind(postId).first()) as any;
+    if (!row) return null;
+    let points: string[] = [];
+    try {
+      const a = JSON.parse(row.points || "[]");
+      if (Array.isArray(a)) points = a.map((x) => String(x).trim()).filter(Boolean).slice(0, 6);
+    } catch {}
+    return {
+      tldr: String(row.tldr || ""),
+      points,
+      model: String(row.model || ""),
+      updated_at: Number(row.updated_at) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAiSummary(
+  db: DB,
+  postId: number,
+  data: { tldr: string; points: string[]; model: string }
+): Promise<AiSummary> {
+  const ts = now();
+  const tldr = String(data.tldr || "").trim().slice(0, 500);
+  const points = (data.points || []).map((x) => String(x).trim()).filter(Boolean).slice(0, 6);
+  const model = String(data.model || "");
+  await db
+    .prepare(
+      "INSERT INTO ai_summary (post_id, tldr, points, model, updated_at) VALUES (?, ?, ?, ?, ?) " +
+      "ON CONFLICT(post_id) DO UPDATE SET tldr = excluded.tldr, points = excluded.points, model = excluded.model, updated_at = excluded.updated_at"
+    )
+    .bind(postId, tldr, JSON.stringify(points), model, ts)
+    .run();
+  return { tldr, points, model, updated_at: ts };
+}
+
+export async function deleteAiSummary(db: DB, postId: number): Promise<void> {
+  try {
+    await db.prepare("DELETE FROM ai_summary WHERE post_id = ?").bind(postId).run();
+  } catch {}
 }
 
 /** 将 posts.tags（JSON 数组字符串，或逗号分隔兜底）解析为标签数组 */
@@ -127,6 +181,7 @@ export async function getPostBySlug(
     if (row.status && row.status !== "published") return null;
     if (row.scheduled_at && row.scheduled_at > now()) return null;
   }
+  row.ai_summary = await getAiSummary(db, row.id);
   return row;
 }
 
@@ -149,6 +204,7 @@ export async function getPostById(
     if (row.status && row.status !== "published") return null;
     if (row.scheduled_at && row.scheduled_at > now()) return null;
   }
+  row.ai_summary = await getAiSummary(db, row.id);
   return row;
 }
 

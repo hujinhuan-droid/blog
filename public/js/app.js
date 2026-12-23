@@ -379,6 +379,18 @@ function aiNotesHtml(notes, mini) {
     </section>`;
 }
 
+// 文章页 AI 速读卡片（TL;DR + 关键要点），与 views.ts 逐字同构；无摘要时输出空串
+function aiSummaryHtml(p) {
+  const s = p && p.ai_summary;
+  if (!s || (!s.tldr && !(s.points || []).length)) return "";
+  const points = (s.points || []).filter(Boolean).slice(0, 5);
+  return `<section class="ai-summary" aria-label="AI 摘要">
+      <div class="ai-summary-head"><i data-lucide="sparkles"></i> AI 速读</div>
+      ${s.tldr ? `<p class="ai-summary-tldr">${escHtml(s.tldr)}</p>` : ""}
+      ${points.length ? `<ul class="ai-summary-points">${points.map((x) => `<li>${escHtml(x)}</li>`).join("")}</ul>` : ""}
+    </section>`;
+}
+
 // 将 posts.tags（JSON 数组字符串或逗号分隔）解析为标签数组
 function parseTags(t) {
   if (!t) return [];
@@ -1222,6 +1234,7 @@ async function renderPost(slug) {
           <span class="post-views" id="postViews"></span>
         </div>
       </header>
+      ${aiSummaryHtml(p)}
       <details class="toc-inline" id="tocInline" hidden></details>
       ${coverHtml}
       <div class="content" id="postContent">${renderMarkdown(collection ? collection.pages[0] : p.content, { toc: false })}</div>

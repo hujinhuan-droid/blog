@@ -76,6 +76,7 @@ const post = {
   slug: "hello-world", title: "你好，<世界> & 朋友", excerpt: "一段摘要 <b>带标签</b>",
   tags: "AI, 教程", created_at: "2026-01-02T03:04:05Z", content_length: "1200",
   visibility: "public", cover: "/cover.png",
+  ai_summary: { tldr: "一句话摘要 <测试>", points: ["要点一", "要点二 & <三>"], model: "workers-ai" },
 };
 
 // group A：两边同参；group B：客户端用适配器对齐签名（读全局桩）
@@ -85,6 +86,7 @@ const cases = [
   { fn: "safeAvatar", group: "A", args: () => ["https://x.com/a.png"] },
   { fn: "railTagsHtml", group: "A", args: () => [post] },
   { fn: "neighborsSkeletonHtml", group: "A", args: () => [] },
+  { fn: "aiSummaryHtml", group: "A", args: () => [post] },
   { fn: "fmtDate", group: "B", args: () => [post.created_at] },
   { fn: "tagsHtml", group: "B", args: () => [post] },
   { fn: "postCardHtml", group: "B", args: () => [post, t] },

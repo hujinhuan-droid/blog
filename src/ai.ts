@@ -173,6 +173,100 @@ async function callWorkersText(env: Env, system: string, userText: string): Prom
   return textOf(out).trim();
 }
 
+// 功能 1：生成文章页 TL;DR + 3–5 条关键要点（发布/更新期调用，运行时零 AI 开销）
+export async function generateAiSummary(
+  env: Env,
+  title: string,
+  content: string
+): Promise<{ tldr: string; points: string[]; model: string }> {
+  const plain = String(content || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/[*_`>#\[\]()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const headings = String(content || "")
+    .split("\n")
+    .map((l) => l.match(/^#{2,4}\s+(.+?)\s*$/)?.[1]?.trim() || "")
+    .filter((x) => x.length > 1 && x.length <= 60)
+    .slice(0, 5);
+  const fallback = (model: string) => ({
+    tldr: plain.slice(0, 120) + (plain.length > 120 ? "…" : ""),
+    points: headings,
+    model,
+  });
+
+  const sys =
+    "你是中文技术博客编辑。请为下面的文章生成「一句话摘要」与「关键要点」，严格只返回一个 JSON 对象，不要任何解释、前后缀或代码围栏：" +
+    '{"tldr":"60–100 字的中文一句话摘要，概括文章核心结论，不要罗列章节","points":["要点1（15–45字，具体收获或结论）","要点2","要点3","要点4"]}。' +
+    "要求：points 恰好 3–5 条（不要超过 5 条），覆盖文章最重要的信息，不要空泛套话，不要 Markdown 标记。";
+  const userText = `标题：${title || "(无标题)"}\n\n正文：\n${String(content || "").slice(0, 6000)}`;
+
+  // env.AI.run 的返回结构随运行时版本差异很大：可能是 {response:"..."}、
+  // {result:{response:"..."}}、OpenAI 风格 {choices:[...]}，甚至嵌套对象。
+  // 递归取首个真正的字符串文本，跳过 "[object Object]" 之类的伪字符串。
+  const textOf = (v: any): string => {
+    if (typeof v === "string") {
+      const s = v.trim();
+      return s && s !== "[object Object]" ? s : "";
+    }
+    if (Array.isArray(v)) {
+      for (const x of v) { const s = textOf(x); if (s) return s; }
+      return "";
+    }
+    if (v && typeof v === "object") {
+      for (const k of ["response", "content", "text", "message", "choices", "result", "output", "answer", "output_text"]) {
+        const s = textOf(v[k]);
+        if (s) return s;
+      }
+    }
+    return "";
+  };
+
+  let raw = "";
+  let model = "workers-ai";
+  try {
+    const out: any = await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fast", {
+      messages: [{ role: "system", content: sys }, { role: "user", content: userText }],
+      max_tokens: 1200,
+      temperature: 0.5,
+    });
+    raw = textOf(out);
+    if (!raw) raw = textOf(JSON.parse(JSON.stringify(out)));
+    if (!raw) throw new Error("Workers AI 返回空文本");
+  } catch {
+    try {
+      raw = await callAI(env, sys, userText);
+      model = "ai-chat";
+    } catch {
+      return fallback("fallback");
+    }
+  }
+  // 从可能带围栏/前后缀的文本中稳健提取 JSON 对象
+  const parseJson = (s: string): any => {
+    let t = s.trim();
+    const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fence) t = fence[1].trim();
+    const a = t.indexOf("{"), b = t.lastIndexOf("}");
+    if (a >= 0 && b > a) t = t.slice(a, b + 1);
+    try { return JSON.parse(t); } catch { return null; }
+  };
+  let data = parseJson(raw);
+  // 若外层 JSON 不是目标结构（如整个 REST 响应被序列化），在字符串内再搜一次 tldr/points
+  if (!data?.tldr && raw.includes('"tldr"')) {
+    const a = raw.indexOf('{"tldr"') >= 0 ? raw.indexOf('{"tldr"') : raw.indexOf('"tldr"') - 1;
+    if (a >= 0) data = parseJson(raw.slice(a)) || data;
+  }
+  const tldr = String(data?.tldr || data?.summary || "").trim().slice(0, 300);
+  const points = (Array.isArray(data?.points) ? data.points : Array.isArray(data?.key_points) ? data.key_points : [])
+    .map((x: any) => String(x || "").replace(/^[-*•\d.、\s]+/, "").trim())
+    .filter(Boolean)
+    .slice(0, 5);
+  if (!tldr || points.length < 2) return fallback(model + "-partial");
+  return { tldr, points, model };
+}
+
 // 用 DeepSeek 文本模型生成文本（聊天补全 API）。优先于 Workers AI，失败自动回退。
 export async function callDeepSeek(env: Env, system: string, userText: string, apiKey?: string): Promise<string> {
   const key = apiKey || env.DEEPSEEK_API_KEY;
