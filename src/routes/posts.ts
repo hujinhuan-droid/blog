@@ -170,28 +170,35 @@ if (method === "POST" && seg.length === 3 && seg[1] === "posts" && seg[2] === "b
     return json({ error: "参数无效" }, 400);
   }
   let n = 0;
+  const failed: Array<{ id: number; error: string }> = [];
   for (const id of ids) {
-    const ex = await getPostById(env.DB, id, { admin: true });
-    if (!ex) continue;
-    if (action === "delete") {
-      if (await softDeletePost(env.DB, id)) n++;
-    } else if (action === "purge") {
-      if (await purgePost(env.DB, id)) n++;
-    } else {
-      const newStatus = action === "publish" ? "published" : action === "draft" ? "draft" : "private";
-      const vis = action === "private" ? "private" : ex.visibility;
-      const row = await updatePost(env.DB, id, { status: newStatus, visibility: vis });
-      if (row) {
-        n++;
-        if (row.status === "published") {
-          await submitIndexNow(env, [`https://${SITE_HOST}/post/${row.slug}`]);
-          await fireWebhooks(env, row);
-        }
+    try {
+      const ex = await getPostById(env.DB, id, { admin: true });
+      if (!ex) { failed.push({ id, error: "文章不存在" }); continue; }
+      if (action === "delete") {
+        if (await softDeletePost(env.DB, id)) n++;
+        else failed.push({ id, error: "移入回收站失败" });
+      } else if (action === "purge") {
+        if (await purgePost(env.DB, id)) n++;
+        else failed.push({ id, error: "彻底删除失败" });
+      } else {
+        const newStatus = action === "publish" ? "published" : action === "draft" ? "draft" : "private";
+        const vis = action === "private" ? "private" : ex.visibility;
+        const row = await updatePost(env.DB, id, { status: newStatus, visibility: vis });
+        if (row) {
+          n++;
+          if (row.status === "published") {
+            await submitIndexNow(env, [`https://${SITE_HOST}/post/${row.slug}`]);
+            await fireWebhooks(env, row);
+          }
+        } else failed.push({ id, error: "状态更新失败" });
       }
+    } catch {
+      failed.push({ id, error: "处理异常" });
     }
   }
-  await logAudit(env.DB, { actor: user!.username, action: "post_bulk", target: action, detail: `${n} 篇` });
-  return json({ ok: true, count: n });
+  await logAudit(env.DB, { actor: user!.username, action: "post_bulk", target: action, detail: `${n}/${ids.length} 篇` });
+  return json({ ok: true, count: n, total: ids.length, failed });
 }
 
 /* ── 文章版本历史（管理员）─────────────────────────────────────────────

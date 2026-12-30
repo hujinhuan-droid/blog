@@ -12,6 +12,7 @@ import { callAI, embedText, upsertVector, vectorStats } from "../ai";
 import { purgeEdgeCache, purgeKey, cacheStats } from "../cache";
 import { buildMergedContent, COLLECTION_MARK } from "../merge";
 import { submitIndexNow, fireWebhooks, SITE_HOST } from "../site-notify";
+import { QUALITY_RULES, failedQualityRules, plainTextLength, countNoAltImages } from "../quality";
 
 export const adminRoutes = new Hono<ApiHonoEnv>();
 
@@ -212,22 +213,19 @@ if (method === "GET" && seg.length === 3 && seg[1] === "admin" && seg[2] === "in
   const issues: any[] = [];
   const counter: Record<string, number> = { critical: 0, warning: 0, info: 0 };
   for (const p of posts) {
-    const items: Array<{ level: string; label: string }> = [];
-    const add = (level: string, label: string) => { items.push({ level, label }); counter[level]++; };
     const title = String(p.title || "").trim();
-    const excerpt = String(p.excerpt || "").trim();
-    const cover = String(p.cover || "").trim();
-    const tags = parseTags(p.tags);
-    const contentLen = Number(p.content_len) || 0;
-    if (title.length < 10 || title.length > 60) add("warning", `标题长度 ${title.length} 字（建议 10–60）`);
-    if (!excerpt) add("warning", "缺少摘要，影响列表与分享卡片");
-    if (!cover) add("warning", "缺少封面图");
-    if (!tags.length) add("info", "未设置标签");
-    if (contentLen < 300) add("warning", `正文约 ${contentLen} 字（建议 ≥300）`);
-    const noAlt = Number(p.no_alt) || 0;
-    if (noAlt) add("info", `${noAlt} 张图片缺少 alt 描述`);
-    if ((titleCount.get(title.toLowerCase()) || 0) > 1) add("critical", "标题与其他文章重复");
-    if (p.status === "published" && !p.slug) add("critical", "已发布文章缺少 slug");
+    const items = failedQualityRules({
+      title,
+      excerpt: String(p.excerpt || "").trim(),
+      cover: String(p.cover || "").trim(),
+      tags: parseTags(p.tags),
+      contentLen: Number(p.content_len) || 0,
+      noAlt: Number(p.no_alt) || 0,
+      duplicateTitle: (titleCount.get(title.toLowerCase()) || 0) > 1,
+      missingSlug: !p.slug,
+      status: String(p.status || ""),
+    });
+    for (const it of items) counter[it.level]++;
     if (items.length) issues.push({ id: p.id, slug: p.slug, title: p.title, status: p.status, items });
   }
   const weight: Record<string, number> = { critical: 2, warning: 1, info: 0 };
@@ -279,9 +277,10 @@ if (method === "POST" && seg.length === 4 && seg[1] === "admin" && seg[2] === "e
   const body = await readJson(req);
   const items = Array.isArray(body.items) ? body.items : [];
   let n = 0;
+  const failed: Array<{ id: number; error: string }> = [];
   for (const it of items) {
     const id = Number(it?.id);
-    if (!Number.isFinite(id)) continue;
+    if (!Number.isFinite(id)) { failed.push({ id: 0, error: "无效文章 ID" }); continue; }
     const sets: string[] = [];
     const vals: any[] = [];
     if (typeof it.excerpt === "string" && it.excerpt.trim()) {
@@ -290,15 +289,17 @@ if (method === "POST" && seg.length === 4 && seg[1] === "admin" && seg[2] === "e
     if (Array.isArray(it.tags) && it.tags.length) {
       sets.push("tags = ?"); vals.push(stringifyTags(it.tags.map(String)));
     }
-    if (!sets.length) continue;
+    if (!sets.length) { failed.push({ id, error: "无可更新字段" }); continue; }
     sets.push("updated_at = ?");
     vals.push(Date.now(), id);
-    await env.DB.prepare(`UPDATE posts SET ${sets.join(", ")} WHERE id = ?`).bind(...vals).run();
-    n++;
+    try {
+      await env.DB.prepare(`UPDATE posts SET ${sets.join(", ")} WHERE id = ?`).bind(...vals).run();
+      n++;
+    } catch { failed.push({ id, error: "更新失败" }); }
   }
-  await logAudit(env.DB, { actor: user!.username, action: "ai_enrich_apply", target: `${n} 篇` });
+  await logAudit(env.DB, { actor: user!.username, action: "ai_enrich_apply", target: `${n}/${items.length} 篇` });
   await purgeEdgeCache(req);
-  return json({ ok: true, count: n });
+  return json({ ok: true, count: n, total: items.length, failed });
 }
 
 // ── 后台增强：缓存 / 向量运维面板 ──
@@ -353,16 +354,23 @@ if (method === "POST" && seg.length === 3 && seg[1] === "admin" && seg[2] === "p
   else if (body.slug) p = await getPostBySlug(env.DB, String(body.slug));
   if (!p) return json({ error: "文章不存在" }, 404);
   const content = String(p.content || "");
-  const checks: Array<{ ok: boolean; label: string; detail?: string }> = [];
   const title = String(p.title || "").trim();
-  const plain = content.replace(/```[\s\S]*?```/g, "").replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\s+/g, "");
-  checks.push({ ok: title.length >= 10 && title.length <= 60, label: "标题长度", detail: `${title.length} 字（建议 10–60）` });
-  checks.push({ ok: !!String(p.excerpt || "").trim(), label: "摘要完整", detail: String(p.excerpt || "").trim() ? "已填写" : "缺少摘要" });
-  checks.push({ ok: !!String(p.cover || "").trim(), label: "封面图", detail: String(p.cover || "").trim() ? "已设置" : "缺少封面" });
-  checks.push({ ok: plain.length >= 300, label: "正文字数", detail: `约 ${plain.length} 字（建议 ≥300）` });
-  const noAlt = (content.match(/!\[\s*\]\(/g) || []).length;
-  checks.push({ ok: noAlt === 0, label: "图片替代文本", detail: noAlt ? `${noAlt} 张图片无 alt` : "全部有 alt" });
+  const metrics = {
+    title,
+    excerpt: String(p.excerpt || "").trim(),
+    cover: String(p.cover || "").trim(),
+    tags: parseTags(p.tags),
+    contentLen: plainTextLength(content),
+    noAlt: countNoAltImages(content),
+    duplicateTitle: false,
+    missingSlug: !p.slug,
+    status: String(p.status || ""),
+  };
+  // 基础规则与全站 SEO 体检共用 src/quality.ts，避免两处规则漂移
+  const checks: Array<{ ok: boolean; label: string; detail?: string }> = QUALITY_RULES.map((rule) => {
+    const r = rule.evaluate(metrics);
+    return { ok: r.ok, label: rule.label, detail: r.detail };
+  });
   let dead: string[] = [];
   try {
     const allSlugs = await env.DB.prepare("SELECT slug FROM posts WHERE deleted_at IS NULL").all() as any;

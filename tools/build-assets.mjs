@@ -23,7 +23,9 @@ const FILES = [
   ["js/icons.js", "js"],
   ["js/markdown.js", "js"],
   ["js/app.js", "js"],
-  ["js/admin.js", "js"],
+  ["js/admin-core.js", "js"],
+  ["js/admin-content.js", "js"],
+  ["js/admin-extra.js", "js"],
 ];
 
 // charset: utf8 关键 —— esbuild 默认把中文转成 \uXXXX 转义序列，反而让文件变大。
@@ -58,15 +60,15 @@ for (const r of rows) {
   );
 }
 console.log(
-  `\n合计 (6 文件)   raw ${kb(rawBefore)} → ${kb(rawAfter)}   ` +
+  `\n合计 (${rows.length} 文件)   raw ${kb(rawBefore)} → ${kb(rawAfter)}   ` +
   `Brotli 传输 ${kb(brBefore)} → ${kb(brAfter)}   省 ${kb(brBefore - brAfter)} / ${((1 - brAfter / brBefore) * 100).toFixed(1)}%`
 );
 
-// 首屏实际下载（排除按需加载的 admin.js）
-const first = rows.filter((r) => !r.rel.includes("admin.js"));
+// 首屏实际下载（排除按需加载的 admin-* 模块）
+const first = rows.filter((r) => !r.rel.includes("admin-"));
 const fBefore = first.reduce((s, r) => s + r.ab, 0);
 const fAfter = first.reduce((s, r) => s + r.bb, 0);
 console.log(
-  `首屏 (5 文件)   Brotli ${kb(fBefore)} → ${kb(fAfter)}   ` +
+  `首屏 (${first.length} 文件)   Brotli ${kb(fBefore)} → ${kb(fAfter)}   ` +
   `省 ${kb(fBefore - fAfter)} / ${((1 - fAfter / fBefore) * 100).toFixed(1)}%`
 );

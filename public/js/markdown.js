@@ -3,7 +3,7 @@
 // 改动 renderMarkdown / inlineMd / slugify / splitRow / renderToc 任一处，必须同步另一处；改完用字节对比脚本验证。
 
 // 通用按需脚本加载器：同一 URL 只插入一次 <script>，多处调用复用同一个 Promise。
-// 用于把首屏非必需的重型脚本（highlight.js / admin.js）延迟到真正需要时再下载。
+// 用于把首屏非必需的重型脚本（highlight.js / admin-*.js）延迟到真正需要时再下载。
 window.loadScriptOnce = (function () {
   const cache = new Map();
   return function (url) {
