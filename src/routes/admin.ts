@@ -196,8 +196,12 @@ if (method === "GET" && seg.length === 3 && seg[1] === "admin" && seg[2] === "sy
 
 if (method === "GET" && seg.length === 3 && seg[1] === "admin" && seg[2] === "insights") {
   if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
+  // 轻量查询：字数与缺 alt 图片数在 D1 内聚合，不把正文（含大型合集 27.5 万字）搬进 Worker
   const all = await env.DB.prepare(
-    "SELECT id, slug, title, excerpt, cover, tags, content, status FROM posts WHERE deleted_at IS NULL"
+    "SELECT id, slug, title, excerpt, cover, tags, status, " +
+    "LENGTH(COALESCE(content, '')) AS content_len, " +
+    "(LENGTH(COALESCE(content, '')) - LENGTH(REPLACE(COALESCE(content, ''), '![](', ''))) / 4 AS no_alt " +
+    "FROM posts WHERE deleted_at IS NULL"
   ).all() as any;
   const posts: any[] = (all.results || []) as any[];
   const titleCount = new Map<string, number>();
@@ -214,19 +218,13 @@ if (method === "GET" && seg.length === 3 && seg[1] === "admin" && seg[2] === "in
     const excerpt = String(p.excerpt || "").trim();
     const cover = String(p.cover || "").trim();
     const tags = parseTags(p.tags);
-    const content = String(p.content || "");
-    const plain = content
-      .replace(/```[\s\S]*?```/g, "")
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-      .replace(/[#>*`_~\[\]()\-]/g, "")
-      .replace(/\s+/g, "");
+    const contentLen = Number(p.content_len) || 0;
     if (title.length < 10 || title.length > 60) add("warning", `标题长度 ${title.length} 字（建议 10–60）`);
     if (!excerpt) add("warning", "缺少摘要，影响列表与分享卡片");
     if (!cover) add("warning", "缺少封面图");
     if (!tags.length) add("info", "未设置标签");
-    if (plain.length < 300) add("warning", `正文约 ${plain.length} 字（建议 ≥300）`);
-    const noAlt = (content.match(/!\[\s*\]\(/g) || []).length;
+    if (contentLen < 300) add("warning", `正文约 ${contentLen} 字（建议 ≥300）`);
+    const noAlt = Number(p.no_alt) || 0;
     if (noAlt) add("info", `${noAlt} 张图片缺少 alt 描述`);
     if ((titleCount.get(title.toLowerCase()) || 0) > 1) add("critical", "标题与其他文章重复");
     if (p.status === "published" && !p.slug) add("critical", "已发布文章缺少 slug");

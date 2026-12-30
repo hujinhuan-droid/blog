@@ -39,6 +39,10 @@ export function cardOf(p: any): any {
     views: p.views || 0,
     comment_count: p.comment_count || 0,
     created_at: p.created_at,
+    // 后台列表/概览/下钻按更新时间排序与展示，需要时间戳（几十字节）
+    updated_at: p.updated_at ?? null,
+    // 概览「使用过 AI 的文章」下钻需要该标记，避免回传 ai_notes 正文
+    has_ai_notes: !!(p.ai_notes && String(p.ai_notes).trim()),
     // 定时发布管理页需要判断「排队中」，只回传时间戳本身（几十字节）
     scheduled_at: p.scheduled_at ?? null,
     // 列表首屏需要「阅读时长」但不含正文：只回传正文字符数（几十字节）

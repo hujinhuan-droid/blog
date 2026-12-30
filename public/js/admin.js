@@ -644,7 +644,7 @@ function sparkline(values, w = 88, h = 26) {
 async function renderDashboard() {
   const app = adminMain();
   app.innerHTML = adminSkeleton();
-  const res = await api("/posts");
+  const res = await api("/posts?summary=1");
   const posts = await res.json();
   DASH_POSTS = Array.isArray(posts) ? posts : [];
   const wrap = el(`<div class="dash"></div>`);
@@ -724,7 +724,7 @@ async function renderDashboard() {
 async function renderPostsTable() {
   const app = adminMain();
   app.innerHTML = adminSkeleton();
-  const res = await api("/posts");
+  const res = await api("/posts?summary=1");
   const posts = await res.json();
   DASH_POSTS = Array.isArray(posts) ? posts : [];
   const wrap = el(`<div class="dash"></div>`);
@@ -1063,7 +1063,7 @@ async function openDrill(type) {
   // 若直接访问下钻路由（如刷新），确保文章列表已加载
   if (!DASH_POSTS.length) {
     try {
-      const pr = await api("/posts");
+      const pr = await api("/posts?summary=1");
       const arr = pr.ok ? await pr.json() : [];
       DASH_POSTS = Array.isArray(arr) ? arr : [];
     } catch {
@@ -1082,7 +1082,7 @@ async function openDrill(type) {
   if (type === "public") list = list.filter((p) => p.visibility === "public");
   else if (type === "private") list = list.filter((p) => p.visibility !== "public");
   else if (type === "tags") list = list.filter((p) => parseTags(p.tags).length > 0);
-  else if (type === "ai") list = list.filter((p) => p.ai_notes && String(p.ai_notes).trim());
+  else if (type === "ai") list = list.filter((p) => p.has_ai_notes || (p.ai_notes && String(p.ai_notes).trim()));
   else if (type === "comments") {
     app.innerHTML = adminSkeleton();
     if (!DASH_COMMENTED) {
@@ -1119,7 +1119,7 @@ async function openDrill(type) {
     sub.push(p.visibility === "private" ? "私密" : "公开");
     const tg = parseTags(p.tags);
     if (tg.length) sub.push("标签：" + tg.slice(0, 3).join("、"));
-    if (type === "ai" && p.ai_notes) sub.push("已生成 AI 备注");
+    if (type === "ai" && (p.has_ai_notes || p.ai_notes)) sub.push("已生成 AI 备注");
     row.innerHTML = `<span class="drill-title">${p.title}</span><span class="drill-sub">${sub.join(" · ")} · ${fmtDate(p.updated_at)}</span>`;
     ul.appendChild(row);
   }
