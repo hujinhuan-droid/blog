@@ -169,13 +169,21 @@ if (method === "GET" && seg.length === 3 && seg[1] === "auth" && seg[2] === "2fa
   return json({ enabled, backups });
 }
 
-// 两步验证：生成密钥与备用码（仅展示一次，未启用前不入备份库）
+// 两步验证：生成密钥与备用码（需当前密码；备用码哈希在服务端暂存，明文仅展示一次）
 if (method === "POST" && seg.length === 4 && seg[1] === "auth" && seg[2] === "2fa" && seg[3] === "setup") {
   if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
+  const body = await readJson(req);
+  const pwRow = await env.DB.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user!.id).first() as any;
+  if (!(await verifyPassword(pwRow?.password_hash, String(body.password || "")))) {
+    return json({ error: "当前密码不正确" }, 400);
+  }
   const secret = generateSecret();
   const codes = generateBackupCodes(8);
+  const hashes: string[] = [];
+  for (const c of codes) hashes.push(await hashBackupCode(c));
   try {
-    await env.DB.prepare("UPDATE users SET totp_secret = ?, totp_enabled = 0 WHERE id = ?").bind(secret, user!.id).run();
+    await env.DB.prepare("UPDATE users SET totp_secret = ?, totp_enabled = 0, totp_pending_backups = ? WHERE id = ?")
+      .bind(secret, JSON.stringify(hashes), user!.id).run();
   } catch { return json({ error: "保存密钥失败" }, 500); }
   return json({
     secret,
@@ -184,17 +192,18 @@ if (method === "POST" && seg.length === 4 && seg[1] === "auth" && seg[2] === "2f
   });
 }
 
-// 两步验证：用验证器动态码确认启用（备用码以哈希落库）
+// 两步验证：用验证器动态码确认启用（只认 setup 时服务端暂存的备用码哈希，不信客户端提交）
 if (method === "POST" && seg.length === 4 && seg[1] === "auth" && seg[2] === "2fa" && seg[3] === "enable") {
   if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
   const body = await readJson(req);
-  const row = await env.DB.prepare("SELECT totp_secret FROM users WHERE id = ?").bind(user!.id).first() as any;
+  const row = await env.DB.prepare("SELECT totp_secret, totp_pending_backups FROM users WHERE id = ?").bind(user!.id).first() as any;
   if (!row?.totp_secret) return json({ error: "请先生成密钥" }, 400);
   if (!(await verifyTotp(row.totp_secret, String(body.code || "")))) return json({ error: "动态码不正确" }, 400);
-  const codes = Array.isArray(body.backupCodes) ? body.backupCodes.filter((x: any) => typeof x === "string") : [];
-  const hashes: string[] = [];
-  for (const c of codes) hashes.push(await hashBackupCode(c));
-  await env.DB.prepare("UPDATE users SET totp_enabled = 1, totp_backups = ? WHERE id = ?").bind(JSON.stringify(hashes), user!.id).run();
+  let hashes: any = [];
+  try { hashes = JSON.parse(row.totp_pending_backups || "[]"); } catch {}
+  if (!Array.isArray(hashes) || !hashes.length) return json({ error: "备用码尚未生成，请重新设置" }, 400);
+  await env.DB.prepare("UPDATE users SET totp_enabled = 1, totp_backups = ?, totp_pending_backups = '[]' WHERE id = ?")
+    .bind(JSON.stringify(hashes), user!.id).run();
   await logAudit(env.DB, { actor: user!.username, action: "2fa_enable", target: "totp" });
   return json({ ok: true, backups: hashes.length });
 }
@@ -214,7 +223,7 @@ if (method === "POST" && seg.length === 4 && seg[1] === "auth" && seg[2] === "2f
     } catch {}
   }
   if (!ok) return json({ error: "动态码或备用码不正确" }, 400);
-  await env.DB.prepare("UPDATE users SET totp_enabled = 0, totp_secret = NULL, totp_backups = '[]' WHERE id = ?").bind(user!.id).run();
+  await env.DB.prepare("UPDATE users SET totp_enabled = 0, totp_secret = NULL, totp_backups = '[]', totp_pending_backups = '[]' WHERE id = ?").bind(user!.id).run();
   await logAudit(env.DB, { actor: user!.username, action: "2fa_disable", target: "totp" });
   return json({ ok: true });
 }

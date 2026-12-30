@@ -3930,12 +3930,17 @@ async function render2FA() {
           <div class="twofa-field"><label>关闭验证</label><input type="password" id="twoFaPw" placeholder="当前密码" />
             <input type="text" id="twoFaCode" placeholder="动态码或备用码" /></div>
           <div style="margin-top:12px"><button type="button" class="btn" id="twoFaDisable">关闭两步验证</button></div>
-        ` : `<div style="margin-top:12px"><button type="button" class="btn btn-primary" id="twoFaStart"><i data-lucide="key-round"></i> 开始设置</button></div>`}
+        ` : `
+          <div class="twofa-field"><label>当前密码</label><input type="password" id="twoFaSetupPw" placeholder="输入当前密码以开始设置" autocomplete="current-password" /></div>
+          <div style="margin-top:12px"><button type="button" class="btn btn-primary" id="twoFaStart"><i data-lucide="key-round"></i> 开始设置</button></div>
+        `}
       </section>${extra}`;
     try { window.lucide && window.lucide.createIcons({ root: body }); } catch {}
     const start = body.querySelector("#twoFaStart");
     if (start) start.onclick = async () => {
-      const r = await api("/auth/2fa/setup", { method: "POST", body: "{}" });
+      const password = (body.querySelector("#twoFaSetupPw")?.value || "").trim();
+      if (!password) { toast("请输入当前密码"); return; }
+      const r = await api("/auth/2fa/setup", { method: "POST", body: JSON.stringify({ password }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { toast(j.error || "生成密钥失败"); return; }
       const extra = `
@@ -3957,7 +3962,7 @@ async function render2FA() {
       body.querySelector("#twoFaEnable").onclick = async () => {
         const code = (body.querySelector("#twoFaEnableCode").value || "").trim();
         if (!/^\d{6}$/.test(code)) { toast("请输入 6 位动态码"); return; }
-        const rr = await api("/auth/2fa/enable", { method: "POST", body: JSON.stringify({ code, backupCodes: j.backupCodes }) });
+        const rr = await api("/auth/2fa/enable", { method: "POST", body: JSON.stringify({ code }) });
         const jj = await rr.json().catch(() => ({}));
         if (rr.ok) { toast("两步验证已启用"); st = { enabled: true, backups: jj.backups }; paint(); }
         else toast(jj.error || "启用失败");

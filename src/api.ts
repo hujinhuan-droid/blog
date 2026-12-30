@@ -32,6 +32,7 @@ async function ensureSchema(env: Env): Promise<void> {
       if (!names.has("totp_secret")) await env.DB.exec("ALTER TABLE users ADD COLUMN totp_secret TEXT");
       if (!names.has("totp_enabled")) await env.DB.exec("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0");
       if (!names.has("totp_backups")) await env.DB.exec("ALTER TABLE users ADD COLUMN totp_backups TEXT NOT NULL DEFAULT '[]'");
+      if (!names.has("totp_pending_backups")) await env.DB.exec("ALTER TABLE users ADD COLUMN totp_pending_backups TEXT NOT NULL DEFAULT '[]'");
       await env.DB.exec("CREATE TABLE IF NOT EXISTS login_2fa_challenges (challenge TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS idx_2fa_exp ON login_2fa_challenges (expires_at);");
       schema2faReady = true;
     } catch {}
@@ -85,6 +86,20 @@ apiApp.onError((err, c) => {
 // 建表兜底：仅 API 请求需要，集中于此
 apiApp.use("/api/*", async (c, next) => {
   await ensureSchema(c.env);
+  await next();
+});
+
+// 写请求同源校验（CSRF 加固）：同源浏览器写请求会带 Origin；
+// 无 Origin 的非浏览器调用放行，但显式声明跨站 Sec-Fetch-Site 的请求一律拒绝。
+apiApp.use("/api/*", async (c, next) => {
+  const m = c.req.method;
+  if (m !== "GET" && m !== "HEAD" && m !== "OPTIONS") {
+    const origin = c.req.header("origin");
+    const site = c.req.header("sec-fetch-site");
+    const self = new URL(c.req.url).origin;
+    if (origin && origin !== self) return json({ error: "跨站请求已拒绝" }, 403);
+    if (!origin && site && site !== "same-origin" && site !== "none") return json({ error: "跨站请求已拒绝" }, 403);
+  }
   await next();
 });
 

@@ -259,6 +259,17 @@ export async function startSession(env: AuthEnv, user: UserRow, secure = true): 
     const raw = parseInt(settings.session_ttl || "", 10);
     if (Number.isFinite(raw) && raw > 0) ttlDays = raw;
   } catch {}
+  // 顺手清理过期会话，并限制单用户最多保留 5 个有效会话，避免反复登录导致 sessions 膨胀
+  try {
+    const now = Date.now();
+    await env.DB.prepare("DELETE FROM sessions WHERE expires_at IS NOT NULL AND expires_at <= ?").bind(now).run();
+    const active = await env.DB.prepare(
+      "SELECT token FROM sessions WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC"
+    ).bind(user.id, now).all() as any;
+    for (const row of (active.results || []).slice(5)) {
+      await env.DB.prepare("DELETE FROM sessions WHERE token = ?").bind(row.token).run();
+    }
+  } catch {}
   const expiresAt = Date.now() + ttlDays * 86400000;
   const token = await createSession(env.DB, user.id, expiresAt);
   return { user, token, cookie: sessionCookie(token, ttlDays * 86400, secure) };
