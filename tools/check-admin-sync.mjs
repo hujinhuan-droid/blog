@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { transform } from "esbuild";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MODULES = ["admin-core", "admin-content", "admin-extra"];
+const MODULES = ["admin-core", "admin-content", "admin-extra", "admin-features"];
 const OPTS = { minify: true, charset: "utf8", legalComments: "none", target: "esnext" };
 
 let bad = 0;

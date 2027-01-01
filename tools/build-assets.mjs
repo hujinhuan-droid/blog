@@ -26,6 +26,7 @@ const FILES = [
   ["js/admin-core.js", "js"],
   ["js/admin-content.js", "js"],
   ["js/admin-extra.js", "js"],
+  ["js/admin-features.js", "js"],
 ];
 
 // charset: utf8 关键 —— esbuild 默认把中文转成 \uXXXX 转义序列，反而让文件变大。

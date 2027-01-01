@@ -515,6 +515,15 @@ body.dark .admin-table th { background: #11141a; }
 .article-pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 28px 0 8px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
 .article-pager-info { font-size: 14px; color: var(--muted); }
 .article-pager-info b { color: var(--text); font-size: 16px; }
+.collection-toc { margin: 22px 0 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); overflow: hidden; }
+.collection-toc > summary { display: flex; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; font-weight: 600; font-size: 14px; color: var(--text); list-style: none; }
+.collection-toc > summary::-webkit-details-marker { display: none; }
+.collection-toc > summary svg { width: 16px; height: 16px; color: var(--accent); }
+.collection-toc[open] > summary { border-bottom: 1px solid var(--border); }
+.collection-toc-list { margin: 0; padding: 8px; list-style: none; max-height: 340px; overflow-y: auto; }
+.collection-toc-item { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.collection-toc-item:hover { background: var(--surface); color: var(--text); }
+.collection-toc-item.active { background: var(--accent-soft, rgba(99,102,241,.12)); color: var(--accent); font-weight: 600; }
 
 /* R25 同类文章合并 */
 .form-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }

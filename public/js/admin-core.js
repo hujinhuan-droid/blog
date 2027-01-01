@@ -43,6 +43,8 @@ function buildAdminShell() {
             <a class="admin-nav-item" href="#/admin" data-nav="overview"><span class="ico"><i data-lucide="layout-dashboard"></i></span><span>概览</span></a>
             <a class="admin-nav-item" href="#/admin/posts" data-nav="posts"><span class="ico"><i data-lucide="file-text"></i></span><span>文章</span></a>
             <a class="admin-nav-item" href="#/admin/media" data-nav="media"><span class="ico"><i data-lucide="images"></i></span><span>媒体库</span></a>
+            <a class="admin-nav-item" href="#/admin/collections" data-nav="collections"><span class="ico"><i data-lucide="book-open"></i></span><span>合集编排</span></a>
+            <a class="admin-nav-item" href="#/admin/import" data-nav="import"><span class="ico"><i data-lucide="file-up"></i></span><span>Markdown 导入</span></a>
             <a class="admin-nav-item" href="#/admin/trash" data-nav="trash"><span class="ico"><i data-lucide="trash-2"></i></span><span>回收站</span></a>
           </div>
           <div class="admin-nav-group">
@@ -53,6 +55,7 @@ function buildAdminShell() {
             <a class="admin-nav-item" href="#/admin/scheduled" data-nav="scheduled"><span class="ico"><i data-lucide="calendar-clock"></i></span><span>定时发布</span></a>
             <a class="admin-nav-item" href="#/admin/insights" data-nav="insights"><span class="ico"><i data-lucide="scan-search"></i></span><span>SEO 体检</span></a>
             <a class="admin-nav-item" href="#/admin/enrich" data-nav="enrich"><span class="ico"><i data-lucide="wand-sparkles"></i></span><span>AI 补全</span></a>
+            <a class="admin-nav-item" href="#/admin/topics" data-nav="topics"><span class="ico"><i data-lucide="lightbulb"></i></span><span>AI 选题工坊</span></a>
             <a class="admin-nav-item" href="#/admin/preflight" data-nav="preflight"><span class="ico"><i data-lucide="shield-check"></i></span><span>发布预检</span></a>
           </div>
           <div class="admin-nav-group">
@@ -370,6 +373,9 @@ function setAdminActive() {
     [/^#\/admin\/system/, "system"],
     [/^#\/admin\/audit/, "audit"],
     [/^#\/admin\/media/, "media"],
+    [/^#\/admin\/collections/, "collections"],
+    [/^#\/admin\/import/, "import"],
+    [/^#\/admin\/topics/, "topics"],
     [/^#\/admin\/insights/, "insights"],
     [/^#\/admin\/enrich/, "enrich"],
     [/^#\/admin\/preflight/, "preflight"],
@@ -403,6 +409,9 @@ function setAdminActive() {
     else if (/^#\/admin\/system/.test(hash)) crumb = "系统状态";
     else if (/^#\/admin\/audit/.test(hash)) crumb = "审计日志";
     else if (/^#\/admin\/media/.test(hash)) crumb = "媒体库";
+    else if (/^#\/admin\/collections/.test(hash)) crumb = "合集编排";
+    else if (/^#\/admin\/import/.test(hash)) crumb = "Markdown 导入";
+    else if (/^#\/admin\/topics/.test(hash)) crumb = "AI 选题工坊";
     else if (/^#\/admin\/settings/.test(hash)) crumb = "设置";
     titleEl.textContent = crumb;
   }
@@ -454,6 +463,18 @@ function renderAdminInner() {
   }
   if (hash.startsWith("#/admin/media")) {
     renderMediaPage();
+    return;
+  }
+  if (hash.startsWith("#/admin/collections")) {
+    renderCollections();
+    return;
+  }
+  if (hash.startsWith("#/admin/import")) {
+    renderImport();
+    return;
+  }
+  if (hash.startsWith("#/admin/topics")) {
+    renderTopics();
     return;
   }
   if (hash.startsWith("#/admin/merge")) {

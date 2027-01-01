@@ -18,6 +18,7 @@ import { authRoutes } from "./routes/auth";
 import { adminRoutes } from "./routes/admin";
 import { aiRoutes } from "./routes/ai";
 import { siteRoutes } from "./routes/site";
+import { featuresRoutes } from "./routes/features";
 
 let schema2faReady = false;
 let schemaVisitReady = false;
@@ -139,6 +140,8 @@ apiApp.post("/api/auth/logout", async (c) => {
 // ── 按域路由：worker.ts 不再感知任何业务路径 ──
 apiApp.route("/api", postsRoutes);
 apiApp.route("/api", authRoutes);
+// 新功能域显式路由优先于 adminRoutes 的兼容分发
+apiApp.route("/api", featuresRoutes);
 apiApp.route("/api", adminRoutes);
 apiApp.route("/api", aiRoutes);
 apiApp.route("/api", siteRoutes);

@@ -1167,7 +1167,11 @@ function parseCollection(raw) {
     .split(/<!--PAGEBREAK-->/)
     .map((s) => s.trim())
     .filter(Boolean);
-  return pages.length > 1 ? { ids, pages } : null;
+  const titles = pages.map((p, i) => {
+    const h = p.match(/^##\s+([^\r\n]+)/);
+    return (h ? h[1] : `第 ${i + 1} 章`).trim();
+  });
+  return pages.length > 1 ? { ids, pages, titles } : null;
 }
 
 async function renderPost(slug) {
@@ -1237,6 +1241,10 @@ async function renderPost(slug) {
       ${aiSummaryHtml(p)}
       <details class="toc-inline" id="tocInline" hidden></details>
       ${coverHtml}
+      ${collection ? `<details class="collection-toc" id="collectionToc">
+        <summary><i data-lucide="list-tree"></i> 合集章节目录（${pageCount} 章）</summary>
+        <ol class="collection-toc-list">${collection.titles.map((ct, i) => `<li><button type="button" class="collection-toc-item${i === 0 ? " active" : ""}" data-col-page="${i + 1}">${String(i + 1).padStart(2, "0")}. ${escHtml(ct)}</button></li>`).join("")}</ol>
+      </details>` : ""}
       <div class="content" id="postContent">${renderMarkdown(collection ? collection.pages[0] : p.content, { toc: false })}</div>
       ${collection ? `<nav class="article-pager" id="articlePager" aria-label="合集翻页">
         <button type="button" class="btn btn-sm" id="apPrev" disabled>← 上一页</button>
@@ -1263,6 +1271,7 @@ async function renderPost(slug) {
     const nextBtn = detail.querySelector("#apNext");
     const curEl = detail.querySelector("#apCur");
     let cur = 1;
+    const tocItems = [...detail.querySelectorAll(".collection-toc-item")];
     const goPage = (n) => {
       if (n < 1 || n > pageCount) return;
       cur = n;
@@ -1270,11 +1279,13 @@ async function renderPost(slug) {
       if (curEl) curEl.textContent = String(cur);
       if (prevBtn) prevBtn.disabled = cur === 1;
       if (nextBtn) nextBtn.disabled = cur === pageCount;
+      tocItems.forEach((b) => b.classList.toggle("active", Number(b.getAttribute("data-col-page")) === cur));
       window.highlightCode(detail);
       buildArticleNav(detail, p);
       const head = detail.querySelector(".article-head");
       if (head) head.scrollIntoView({ behavior: MOTION.animate ? "smooth" : "auto", block: "start" });
     };
+    for (const b of tocItems) b.onclick = () => goPage(Number(b.getAttribute("data-col-page")));
     if (prevBtn) prevBtn.onclick = () => goPage(cur - 1);
     if (nextBtn) nextBtn.onclick = () => goPage(cur + 1);
   }
@@ -2241,9 +2252,9 @@ function route() {
   if (!hash.startsWith("#/post/")) applyPageSeo(hash);
   if (!hash.startsWith("#/admin")) document.body.classList.remove("admin-mode");
   if (hash.startsWith("#/admin")) {
-    // 管理后台按 core / content / extra 三个模块拆分，仅后台需要且串行按需加载，读者首屏零下载。
+    // 管理后台按 core / content / extra / features 四个模块拆分，仅后台需要且串行按需加载，读者首屏零下载。
     const v = window.__ASSET_V || "0";
-    ["admin-core", "admin-content", "admin-extra"]
+    ["admin-core", "admin-content", "admin-extra", "admin-features"]
       .reduce((p, m) => p.then(() => window.loadScriptOnce(`/js/${m}.min.js?v=${v}`)), Promise.resolve())
       .then(() => {
         // 加载期间用户可能已切走，仅当仍在后台路由时才渲染

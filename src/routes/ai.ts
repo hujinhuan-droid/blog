@@ -259,6 +259,13 @@ if (method === "POST" && seg.length === 3 && seg[1] === "ai" && seg[2] === "ask"
   const userText = `用户问题：${question}\n\n站内文章资料：\n${ctx || "（无）"}`;
   try {
     const answer = await callAI(env, sys, userText);
+    // 知识缺口追踪：记录真实提问与站内资料命中情况，供后台「AI 选题工坊」反哺选题（best-effort）
+    try {
+      const unanswered = /站内暂无相关内容|资料不足|没有找到相关内容|无法回答/.test(answer) || refs.length === 0 ? 1 : 0;
+      await env.DB.prepare(
+        "INSERT INTO ai_ask_log (question, hits, has_reference, unanswered, created_at) VALUES (?, ?, ?, ?, ?)"
+      ).bind(question.slice(0, 300), top.length, refs.length ? 1 : 0, unanswered, Date.now()).run();
+    } catch {}
     return json({ answer: answer || "（暂无回答）", refs });
   } catch (e: any) {
     return json({ error: e.message || "问答失败" }, 502);
