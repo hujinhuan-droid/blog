@@ -1174,7 +1174,7 @@ function parseCollection(raw) {
   return pages.length > 1 ? { ids, pages, titles } : null;
 }
 
-async function renderPost(slug) {
+async function renderPost(slug, chapterParam) {
   const app = document.getElementById("app");
   // R28：Astro 直出的普通文章首屏，跳过 DOM 重建，仅恢复数据 + 绑定交互。
   // 合集文章（多页）与语言偏好非 zh 时不做 hydration，走原 SPA 重绘以保证分页/多语言正确。
@@ -1288,6 +1288,9 @@ async function renderPost(slug) {
     for (const b of tocItems) b.onclick = () => goPage(Number(b.getAttribute("data-col-page")));
     if (prevBtn) prevBtn.onclick = () => goPage(cur - 1);
     if (nextBtn) nextBtn.onclick = () => goPage(cur + 1);
+    // 站内合集章节直达：#/post/<slug>?chapter=N（或 /post/<slug>?chapter=N）
+    const startChapter = Number(chapterParam);
+    if (Number.isInteger(startChapter) && startChapter > 1 && startChapter <= pageCount) goPage(startChapter);
   }
   bindRailShare(detail, p);
   bindCoverDepth(detail);
@@ -2237,7 +2240,7 @@ function route() {
   // 路径式文章入口（/post/<slug>）：供搜索引擎与社交平台抓取；人类访问时也由本分支渲染
   const pm = path.match(/^\/post\/(.+)$/);
   if (pm && !location.hash) {
-    renderPost(decodeURIComponent(pm[1]));
+    renderPost(decodeURIComponent(pm[1]), new URLSearchParams(location.search).get("chapter"));
     return;
   }
   // 路径式标签入口（/tag/<name>，与 SSR / sitemap 对齐）：人类直达时渲染对应标签文章列表
@@ -2275,7 +2278,10 @@ function route() {
     return;
   }
   if (hash.startsWith("#/post/")) {
-    renderPost(decodeURIComponent(hash.slice("#/post/".length)));
+    const raw = hash.slice("#/post/".length);
+    const qIdx = raw.indexOf("?");
+    const slug = decodeURIComponent(qIdx < 0 ? raw : raw.slice(0, qIdx));
+    renderPost(slug, qIdx < 0 ? null : new URLSearchParams(raw.slice(qIdx + 1)).get("chapter"));
     return;
   }
   if (hash.startsWith("#/timeline")) return renderTimeline();

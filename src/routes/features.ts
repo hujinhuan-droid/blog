@@ -428,7 +428,7 @@ featuresRoutes.post("/admin/crawl", async (c) => {
       for (const m of text.matchAll(/\/api\/files\/[A-Za-z0-9._\/-]+/g)) targets.set(m[0], from);
     }
     if (scope === "all" || scope === "links") {
-      for (const m of text.matchAll(/\/post\/([^\s"')\]]+)/g)) targets.set(`/post/${m[1]}`, from);
+      for (const m of text.matchAll(/\/post\/([^\s"')\]]+)/g)) targets.set(`/post/${m[1].split("?")[0]}`, from);
     }
   }
   const entries = [...targets.entries()].slice(0, 80);
@@ -444,7 +444,7 @@ featuresRoutes.post("/admin/crawl", async (c) => {
         try { if (!(await c.env.BUCKET.get(key))) broken.push({ url, status: 404, from }); }
         catch { broken.push({ url, status: 0, from }); }
       } else if (url.startsWith("/post/")) {
-        let slug = url.slice("/post/".length);
+        let slug = url.slice("/post/".length).split("?")[0];
         try { slug = decodeURIComponent(slug); } catch {}
         if (!slugSet.has(slug)) broken.push({ url, status: 404, from });
       }
