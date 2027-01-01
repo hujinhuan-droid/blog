@@ -76,6 +76,16 @@ if (method === "PUT" && seg.length === 2 && seg[1] === "settings") {
   return json({ ok: true });
 }
 
+// Llama vision 模型首次使用需提交 prompt='agree' 接受社区许可（账号级一次性生效）
+let visionAgreed = false;
+async function ensureVisionAgreed(env: any): Promise<void> {
+  if (visionAgreed || !env.AI) return;
+  try {
+    await env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", { prompt: "agree" });
+  } catch {}
+  visionAgreed = true;
+}
+
 if (method === "POST" && seg.length === 2 && seg[1] === "upload") {
   if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
   const body = await readJson(req);
@@ -89,15 +99,16 @@ if (method === "POST" && seg.length === 2 && seg[1] === "upload") {
   let alt = "";
   if (body.aiAlt !== false && env.AI && /^image\//i.test(contentType) && !/svg|gif/i.test(contentType)) {
     try {
-      const out: any = await env.AI.run("@cf/llava-hf/llava-1.5-7b-hf", {
+      await ensureVisionAgreed(env);
+      const out: any = await env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", {
         image: Array.from(binary),
-        prompt: "Describe this image in one concise Chinese sentence for image alt text. Output only the description, no quotes or prefix.",
+        prompt: "请用一句简洁的中文描述这张图片，作为网页图片的 alt 文本。只输出描述本身，不要引号、前缀或解释。",
         max_tokens: 96,
       });
       const textOf = (v: any): string => {
         if (typeof v === "string") return v;
         if (Array.isArray(v)) return v.map(textOf).find(Boolean) || "";
-        if (v && typeof v === "object") return textOf(v.description || v.caption || v.response || v.result || v.output || v.text || v.content);
+        if (v && typeof v === "object") return textOf(v.response ?? v.result ?? v.description ?? v.caption ?? v.output ?? v.text ?? v.content ?? v.choices?.[0]?.message?.content);
         return "";
       };
       alt = textOf(out).replace(/^["'「]|["'」]$/g, "").trim().slice(0, 200);

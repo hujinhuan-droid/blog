@@ -431,26 +431,24 @@ featuresRoutes.post("/admin/crawl", async (c) => {
       for (const m of text.matchAll(/\/post\/([^\s"')\]]+)/g)) targets.set(`/post/${m[1]}`, from);
     }
   }
-  const entries = [...targets.entries()].slice(0, 40);
+  const entries = [...targets.entries()].slice(0, 80);
   const broken: Array<{ url: string; status: number; from: string }> = [];
-  const probe = async (url: string): Promise<number> => {
-    const full = url.startsWith("/") ? `https://${SITE_HOST}${url}` : url;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const r = await fetch(full, { method: "GET" });
-        await r.body?.cancel?.();
-        if (r.ok) return 200;
-        if (attempt === 1) return r.status;
-      } catch { if (attempt === 1) return 0; }
-      await new Promise((r) => setTimeout(r, 180));
-    }
-    return 0;
-  };
-  // 低并发（每次 2 项）+ 失败重试一次，避免边缘限流导致 522 误报
-  for (let i = 0; i < entries.length; i += 2) {
-    const batch = entries.slice(i, i + 2);
-    const statuses = await Promise.all(batch.map(([url]) => probe(url)));
-    batch.forEach(([url, from], k) => { if (statuses[k] !== 200) broken.push({ url, status: statuses[k], from }); });
+  // 直接查 R2 与 D1，不通过公网回环请求自身（避免边缘代理 522 误报，且更快更准）
+  const slugRows = await c.env.DB.prepare("SELECT slug FROM posts WHERE deleted_at IS NULL").all() as any;
+  const slugSet = new Set((slugRows.results || []).map((r: any) => String(r.slug)));
+  for (let i = 0; i < entries.length; i += 4) {
+    const batch = entries.slice(i, i + 4);
+    await Promise.all(batch.map(async ([url, from]) => {
+      if (url.startsWith("/api/files/")) {
+        const key = url.slice("/api/files/".length);
+        try { if (!(await c.env.BUCKET.get(key))) broken.push({ url, status: 404, from }); }
+        catch { broken.push({ url, status: 0, from }); }
+      } else if (url.startsWith("/post/")) {
+        let slug = url.slice("/post/".length);
+        try { slug = decodeURIComponent(slug); } catch {}
+        if (!slugSet.has(slug)) broken.push({ url, status: 404, from });
+      }
+    }));
   }
   await c.env.DB.prepare("INSERT INTO crawl_log (scope, total, broken, details, created_at) VALUES (?, ?, ?, ?, ?)")
     .bind(scope, entries.length, broken.length, JSON.stringify(broken.slice(0, 50)), Date.now()).run();
