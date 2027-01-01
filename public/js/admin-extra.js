@@ -356,7 +356,7 @@ async function renderSettings() {
     btnLogoUpload.disabled = true;
     try {
       const data = await fileToBase64(f);
-      const r = await api("/upload", { method: "POST", body: JSON.stringify({ name: f.name, type: f.type, data }) });
+      const r = await api("/upload", { method: "POST", body: JSON.stringify({ name: fileToBase64.meta.name, type: fileToBase64.meta.type, data, aiAlt: true }) });
       const d = await r.json().catch(() => ({}));
       if (r.ok && d.url) {
         document.getElementById("s-site_logo").value = d.url;
@@ -377,7 +377,7 @@ async function renderSettings() {
     if (!f) return;
     try {
       const data = await fileToBase64(f);
-      const r = await api("/upload", { method: "POST", body: JSON.stringify({ name: f.name, type: f.type, data }) });
+      const r = await api("/upload", { method: "POST", body: JSON.stringify({ name: fileToBase64.meta.name, type: fileToBase64.meta.type, data, aiAlt: true }) });
       const d = await r.json().catch(() => ({}));
       if (r.ok && d.url) {
         document.getElementById("s-og_image").value = d.url;
@@ -396,7 +396,7 @@ async function renderSettings() {
     if (!f) return;
     try {
       const data = await fileToBase64(f);
-      const r = await api("/upload", { method: "POST", body: JSON.stringify({ name: f.name, type: f.type, data }) });
+      const r = await api("/upload", { method: "POST", body: JSON.stringify({ name: fileToBase64.meta.name, type: fileToBase64.meta.type, data, aiAlt: true }) });
       const d = await r.json().catch(() => ({}));
       if (r.ok && d.url) {
         document.getElementById("s-author_avatar").value = d.url;

@@ -433,7 +433,7 @@ async function renderMediaPage() {
     let ok = 0;
     for (const f of files) {
       const data = await fileToBase64(f);
-      const r = await api("/upload", { method: "POST", body: JSON.stringify({ name: f.name, type: f.type, data }) });
+      const r = await api("/upload", { method: "POST", body: JSON.stringify({ name: fileToBase64.meta.name, type: fileToBase64.meta.type, data, aiAlt: true }) });
       if (r.ok) ok++; else toast("上传失败：" + f.name);
     }
     toast(`已上传 ${ok}/${files.length}`);
@@ -970,10 +970,10 @@ async function renderEditor(slug) {
   async function uploadAndInsert(ta, file) {
     toast("上传中…");
     const data = await fileToBase64(file);
-    const res = await api("/upload", { method: "POST", body: JSON.stringify({ name: file.name, type: file.type, data }) });
+    const res = await api("/upload", { method: "POST", body: JSON.stringify({ name: fileToBase64.meta.name, type: fileToBase64.meta.type, data, aiAlt: true }) });
     const r = await res.json().catch(() => ({}));
     if (res.ok) {
-      insertAtCursor(ta, `\n![${file.name}](${r.url})\n`);
+      insertAtCursor(ta, `\n![${r.alt || file.name.replace(/\.[^.]+$/, "")}](${r.url})\n`);
       toast("图片已插入");
     } else toast(r.error || "上传失败");
   }
@@ -985,11 +985,11 @@ async function renderEditor(slug) {
     const data = await fileToBase64(file);
     const res = await api("/upload", {
       method: "POST",
-      body: JSON.stringify({ name: file.name, type: file.type, data }),
+      body: JSON.stringify({ name: fileToBase64.meta.name, type: fileToBase64.meta.type, data, aiAlt: true }),
     });
     const r = await res.json().catch(() => ({}));
     if (res.ok) {
-      content.value += `\n![${file.name}](${r.url})\n`;
+      content.value += `\n![${r.alt || file.name.replace(/\.[^.]+$/, "")}](${r.url})\n`;
       updatePreview();
       toast("图片已插入");
     } else toast(r.error || "上传失败");
@@ -1410,12 +1410,37 @@ function toLocalInput(ts) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+// 图片上传前压缩为 WebP（最大边 1600px、质量 0.82），仅当确实更小才替换原文件；
+// 元信息挂在函数上供调用方传正确的 name/type，并在服务端生成 AI alt 描述。
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(",")[1]);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
+    const finish = (blob, name, type) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const data = reader.result.split(",")[1];
+        fileToBase64.meta = { name, type, data, originalSize: file.size, compressedSize: blob.size };
+        resolve(data);
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    };
+    if (!file.type.startsWith("image/") || file.type === "image/svg+xml" || file.type === "image/gif" || typeof createImageBitmap !== "function") {
+      return finish(file, file.name, file.type || "application/octet-stream");
+    }
+    createImageBitmap(file).then((bmp) => {
+      const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * scale));
+      const h = Math.max(1, Math.round(bmp.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      canvas.getContext("2d").drawImage(bmp, 0, 0, w, h);
+      bmp.close?.();
+      return new Promise((res) => canvas.toBlob((b) => res(b || file), "image/webp", 0.82));
+    }).then((blob) => {
+      const use = blob && blob.size < file.size * 0.98 ? blob : file;
+      const webp = use !== file;
+      finish(use, webp ? file.name.replace(/\.[^.]+$/, "") + ".webp" : file.name, webp ? "image/webp" : file.type);
+    }).catch(() => finish(file, file.name, file.type));
   });
 }
 
@@ -1484,7 +1509,7 @@ function openMediaLibrary(content) {
     const f = modal.querySelector("#media-file").files[0];
     if (!f) return toast("请选择文件");
     const data = await fileToBase64(f);
-    const r = await api("/upload", { method: "POST", body: JSON.stringify({ name: f.name, type: f.type, data }) });
+    const r = await api("/upload", { method: "POST", body: JSON.stringify({ name: fileToBase64.meta.name, type: fileToBase64.meta.type, data, aiAlt: true }) });
     const d = await r.json().catch(() => ({}));
     if (r.ok) {
       toast("已上传");

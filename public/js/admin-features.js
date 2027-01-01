@@ -412,3 +412,172 @@ function bindAdminBell() {
     if (panel && !panel.hidden && !bell.contains(e.target) && !panel.contains(e.target)) panel.hidden = true;
   });
 }
+
+async function renderSnapshots() {
+  const app = adminMain();
+  app.innerHTML = adminSkeleton();
+  const d = await (await api("/admin/snapshots")).json().catch(() => ({}));
+  const list = d.snapshots || [];
+  const wrap = el(`<div class="form">
+    <h2 style="margin:0">站点时光机</h2>
+    <p class="muted">创建带备注的整站快照（文章、设置、评论），可预览差异并确认后一键回滚；回滚不会删除快照之后新增的文章。最多保留 10 份。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:14px 0">
+      <input type="text" id="snap-label" placeholder="快照备注，例如：合集改版前" style="flex:1;min-width:240px" />
+      <button type="button" class="btn btn-primary" id="snap-create"><i data-lucide="camera"></i> 创建快照</button>
+    </div>
+    <div id="snap-diff"></div>
+    <fieldset class="set-group">
+      <legend>历史快照（${list.length}）</legend>
+      ${list.length ? `<div style="display:grid;gap:8px">${list.map((s) => `
+        <div class="dash-card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px">
+          <div><b>#${s.id} ${escHtml(s.label)}</b><div class="muted" style="font-size:12px">${fmtDate(s.created_at)} · ${s.created_by} · ${((s.bytes || 0) / 1024).toFixed(0)} KB</div></div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn btn-sm" data-snap-diff="${s.id}">对比差异</button>
+            <button type="button" class="btn btn-sm" data-snap-restore="${s.id}">回滚</button>
+          </div>
+        </div>`).join("")}</div>` : `<p class="muted">暂无快照，建议在做批量改动前先创建一份。</p>`}
+    </fieldset>
+  </div>`);
+  app.innerHTML = "";
+  app.appendChild(wrap);
+  const reload = () => renderSnapshots();
+  document.getElementById("snap-create").onclick = async () => {
+    const r = await api("/admin/snapshots", { method: "POST", body: JSON.stringify({ label: document.getElementById("snap-label").value.trim() }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) { toast(`已创建快照：${j.posts} 篇文章`); reload(); } else toast(j.error || "创建失败");
+  };
+  wrap.querySelectorAll("[data-snap-diff]").forEach((b) => {
+    b.onclick = async () => {
+      const id = b.getAttribute("data-snap-diff");
+      const box = document.getElementById("snap-diff");
+      box.innerHTML = `<p class="muted">计算差异…</p>`;
+      const j = await (await api(`/admin/snapshots/${id}/diff`)).json().catch(() => ({}));
+      box.innerHTML = `<fieldset class="set-group"><legend>快照 #${id} ${escHtml(j.label || "")} 与当前对比</legend>
+        <p class="muted">快照 ${j.snapshotPosts || 0} 篇 / 当前 ${j.currentPosts || 0} 篇 · 变更 ${(j.changed || []).length} 篇 · 快照后新增 ${(j.added || []).length} 篇</p>
+        ${(j.changed || []).map((x) => `<div style="padding:3px 0;font-size:12px">✏️ #${x.id} ${escHtml(x.title)}：${escHtml(x.kind)}</div>`).join("")}
+        ${(j.added || []).map((x) => `<div class="muted" style="padding:3px 0;font-size:12px">➕ #${x.id} ${escHtml(x.title)}（快照后新增，回滚不删）</div>`).join("")}
+      </fieldset>`;
+    };
+  });
+  wrap.querySelectorAll("[data-snap-restore]").forEach((b) => {
+    b.onclick = async () => {
+      const id = b.getAttribute("data-snap-restore");
+      if (!confirm(`确定回滚到快照 #${id}？当前已存在的文章会被快照内容覆盖，此操作不可撤销。`)) return;
+      if (!confirm("再次确认：真的要执行整站回滚吗？")) return;
+      const r = await api(`/admin/snapshots/${id}/restore`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) { toast(`已回滚：更新 ${j.updated} / 补回 ${j.inserted}`); reload(); } else toast(j.error || "回滚失败");
+    };
+  });
+}
+
+async function renderHealth() {
+  const app = adminMain();
+  app.innerHTML = adminSkeleton();
+  const d = await (await api("/admin/health")).json().catch(() => ({}));
+  const card = (title, rows, empty) => `<fieldset class="set-group"><legend>${title}</legend>
+    ${rows.length ? rows.map((x) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px">
+      <span><a href="#/admin/edit/${x.id}">${escHtml(x.title)}</a> <span class="muted">· ${x.views} 阅读 / ${x.reactions} 赞 / ${x.comments} 评 / ${x.ageDays} 天未更新</span></span>
+      <b>${x.score} 分</b></div>`).join("") : `<p class="muted">${empty}</p>`}
+  </fieldset>`;
+  const wrap = el(`<div class="form">
+    <h2 style="margin:0">内容健康分与互动排行</h2>
+    <p class="muted">全站均分 <b>${d.average || 0}</b> / 100 · 基于基础质量 45 分 + 流量 20 分 + 互动 15 分 + 新鲜度 10 分（合计 90 分按比例归一化）。</p>
+    ${card("🏆 优质内容（≥75 分）", d.top || [], "暂无高分文章")}
+    ${card("⚠️ 高流量低互动", d.highTrafficLowEngagement || [], "没有高流量零互动文章")}
+    ${card("🕰 待更新老文章（>180 天）", d.stale || [], "全部文章都在半年内更新过")}
+  </div>`);
+  app.innerHTML = "";
+  app.appendChild(wrap);
+}
+
+async function renderViewer() {
+  const app = adminMain();
+  app.innerHTML = adminSkeleton();
+  const [tokens, ov] = await Promise.all([
+    (await api("/admin/viewer")).json().catch(() => ({})),
+    (await api("/viewer/overview")).json().catch(() => ({})),
+  ]);
+  const list = tokens.tokens || [];
+  const wrap = el(`<div class="form">
+    <h2 style="margin:0">只读访客口令（viewer 角色）</h2>
+    <p class="muted">口令持有者只能查看只读数据总览（<code>#/viewer</code>），无法进入后台管理或调用任何写接口。可随时吊销。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:14px 0">
+      <input type="text" id="vw-label" placeholder="访客备注，例如：给编辑朋友看" style="flex:1;min-width:200px" />
+      <select id="vw-days"><option value="7">7 天</option><option value="30" selected>30 天</option><option value="90">90 天</option></select>
+      <button type="button" class="btn btn-primary" id="vw-create">生成口令</button>
+    </div>
+    <div id="vw-new"></div>
+    <fieldset class="set-group"><legend>已发口令（${list.length}）</legend>
+      ${list.length ? list.map((t) => `<div class="dash-card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px">
+        <div><b>${escHtml(t.label)}</b><div class="muted" style="font-size:12px">${escHtml(t.token.slice(0, 8))}… · 到期 ${fmtDate(t.expires_at)} · 使用 ${t.hits} 次${t.last_used ? ` · 最近 ${fmtDate(t.last_used)}` : ""}</div></div>
+        <button type="button" class="btn btn-sm" data-vw-del="${escHtml(t.token)}">吊销</button>
+      </div>`).join("") : `<p class="muted">尚未生成访客口令。</p>`}
+    </fieldset>
+    <fieldset class="set-group"><legend>只读总览预览</legend>
+      <div class="muted">文章 ${ov.posts || 0} · 累计阅读 ${ov.views || 0} · 评论 ${ov.comments || 0} · 近 30 天访问 ${ov.visits30d || 0}</div>
+    </fieldset>
+  </div>`);
+  app.innerHTML = "";
+  app.appendChild(wrap);
+  document.getElementById("vw-create").onclick = async () => {
+    const r = await api("/admin/viewer", { method: "POST", body: JSON.stringify({ label: document.getElementById("vw-label").value.trim(), days: Number(document.getElementById("vw-days").value) }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) {
+      document.getElementById("vw-new").innerHTML = `<div class="dash-card" style="padding:12px"><b>新口令（仅显示一次）：</b><code id="vw-token">${escHtml(j.token)}</code><div class="muted" style="font-size:12px;margin-top:6px">访客在 <a href="#/viewer">#/viewer</a> 页面输入即可进入只读总览。</div></div>`;
+      toast("口令已生成"); renderViewer();
+    } else toast(j.error || "生成失败");
+  };
+  wrap.querySelectorAll("[data-vw-del]").forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm("确定吊销该访客口令？")) return;
+      await api(`/admin/viewer/${encodeURIComponent(b.getAttribute("data-vw-del"))}`, { method: "DELETE" });
+      toast("已吊销"); renderViewer();
+    };
+  });
+}
+
+// 只读访客看板：viewer 登录后进入，不加载任何后台管理模块与写操作
+async function renderViewerBoard() {
+  const app = document.getElementById("app");
+  const d = await (await api("/viewer/overview")).json().catch(() => ({}));
+  if (!d.role) {
+    app.innerHTML = `<div class="login-card form">
+      <h2>只读访客入口</h2>
+      <p class="muted">输入管理员提供的访客口令，查看站点只读数据总览。</p>
+      <label>访客口令</label>
+      <input type="password" id="viewer-pass" placeholder="粘贴口令" />
+      <button type="button" class="btn btn-primary" id="viewer-login" style="margin-top:12px">进入只读总览</button>
+      <div id="viewer-err" class="muted" style="margin-top:8px"></div>
+      <button type="button" class="btn" id="viewer-back" style="margin-top:16px">← 返回首页</button>
+    </div>`;
+    document.getElementById("viewer-login").onclick = async () => {
+      const r = await api("/auth/viewer/login", { method: "POST", body: JSON.stringify({ token: document.getElementById("viewer-pass").value.trim() }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) renderViewerBoard();
+      else document.getElementById("viewer-err").textContent = j.error || "口令无效";
+    };
+    document.getElementById("viewer-back").onclick = () => { location.hash = "#/"; };
+    return;
+  }
+  app.innerHTML = `<div class="form" style="max-width:860px;margin:40px auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+      <h2 style="margin:0">站点只读总览</h2>
+      <button type="button" class="btn btn-sm" id="viewer-out">退出访客模式</button>
+    </div>
+    <div class="muted" style="margin-top:6px">当前身份：只读访客（viewer）· 仅可阅读，不能修改任何内容</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:18px 0">
+      ${[["文章", d.posts], ["累计阅读", d.views], ["已通过评论", d.comments], ["近 30 天访问", d.visits30d]].map(([k, v]) => `<div class="dash-card" style="padding:14px"><div class="muted" style="font-size:12px">${k}</div><div style="font-size:24px;font-weight:700;margin-top:4px">${v || 0}</div></div>`).join("")}
+    </div>
+    <fieldset class="set-group"><legend>热门搜索词</legend>
+      ${(d.topKeywords || []).length ? (d.topKeywords || []).map((k) => `<div class="muted" style="padding:4px 0">${escHtml(k.keyword)} · ${k.n} 次</div>`).join("") : `<p class="muted">暂无搜索记录</p>`}
+    </fieldset>
+    <fieldset class="set-group"><legend>最近操作（只读审计）</legend>
+      ${(d.recentAudit || []).map((a) => `<div class="muted" style="padding:4px 0;font-size:12px">${fmtDate(a.created_at)} · ${escHtml(a.action)} · ${escHtml(a.target || "")}</div>`).join("") || `<p class="muted">暂无记录</p>`}
+    </fieldset>
+  </div>`;
+  document.getElementById("viewer-out").onclick = async () => {
+    await api("/auth/viewer/logout", { method: "POST", body: "{}" });
+    location.hash = "#/";
+  };
+}

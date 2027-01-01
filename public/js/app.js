@@ -2251,6 +2251,14 @@ function route() {
   // 非文章路由统一重置 SEO 状态（避免上一篇的标题 / OG / canonical / 面包屑残留）
   if (!hash.startsWith("#/post/")) applyPageSeo(hash);
   if (!hash.startsWith("#/admin")) document.body.classList.remove("admin-mode");
+  if (hash.startsWith("#/viewer")) {
+    // 只读访客看板：仅加载 features 模块，不进入管理后台、不加载任何写操作代码
+    const v = window.__ASSET_V || "0";
+    window.loadScriptOnce(`/js/admin-features.min.js?v=${v}`)
+      .then(() => { if (location.hash.startsWith("#/viewer") && typeof window.renderViewerBoard === "function") window.renderViewerBoard(); })
+      .catch(() => { const a = document.getElementById("app"); if (a) a.innerHTML = `<div class="empty">访客面板加载失败，请刷新重试</div>`; });
+    return;
+  }
   if (hash.startsWith("#/admin")) {
     // 管理后台按 core / content / extra / features 四个模块拆分，仅后台需要且串行按需加载，读者首屏零下载。
     const v = window.__ASSET_V || "0";

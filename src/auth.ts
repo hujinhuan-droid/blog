@@ -3,6 +3,7 @@
 import { UserRow, DB, createSession, upsertGithubUser, getSettings } from "./db";
 
 const SESSION_COOKIE = "sid";
+const VIEWER_COOKIE = "viewer";
 const OAUTH_STATE_COOKIE = "oauth_state";
 const PBKDF2_ITERATIONS = 100_000;
 const PBKDF2_PEPPER = "ai-agent-blog::login"; // 固定盐，防止相同密码在多处哈希一致
@@ -47,6 +48,15 @@ export function clearSessionCookie(secure = true): string {
   return `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secureFlag(secure)}`;
 }
 
+/** 只读访客口令 Cookie：仅授予 GET 只读权限，不能进入管理后台或调用任何写接口 */
+export function viewerCookie(token: string, maxAge = 60 * 60 * 24 * 30, secure = true): string {
+  return `${VIEWER_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${secureFlag(secure)}`;
+}
+
+export function clearViewerCookie(secure = true): string {
+  return `${VIEWER_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secureFlag(secure)}`;
+}
+
 // OAuth state：一次性随机串，写 HttpOnly cookie，回调时比对，防登录 CSRF。
 export function oauthStateCookie(state: string, secure = true): string {
   return `${OAUTH_STATE_COOKIE}=${encodeURIComponent(state)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=600${secureFlag(secure)}`;
@@ -57,14 +67,27 @@ export function clearOauthStateCookie(secure = true): string {
 }
 
 export async function currentUser(req: Request, env: AuthEnv): Promise<UserRow | null> {
-  const token = parseCookies(req)[SESSION_COOKIE];
-  if (!token) return null;
-  const s = (await env.DB
-    .prepare("SELECT user_id FROM sessions WHERE token = ? AND (expires_at IS NULL OR expires_at > ?)")
-    .bind(token, Date.now())
-    .first()) as { user_id: number } | null;
-  if (!s) return null;
-  return (await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(s.user_id).first()) as UserRow | null;
+  const cookies = parseCookies(req);
+  const token = cookies[SESSION_COOKIE];
+  if (token) {
+    const s = (await env.DB
+      .prepare("SELECT user_id FROM sessions WHERE token = ? AND (expires_at IS NULL OR expires_at > ?)")
+      .bind(token, Date.now())
+      .first()) as { user_id: number } | null;
+    if (s) return (await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(s.user_id).first()) as UserRow | null;
+  }
+  // 只读访客口令：role=viewer，所有写接口与后台管理入口仍然拒绝
+  const vt = cookies[VIEWER_COOKIE];
+  if (vt) {
+    try {
+      const row = await env.DB.prepare("SELECT token FROM viewer_tokens WHERE token = ? AND expires_at > ?").bind(vt, Date.now()).first();
+      if (row) {
+        await env.DB.prepare("UPDATE viewer_tokens SET hits = hits + 1, last_used = ? WHERE token = ?").bind(Date.now(), vt).run().catch(() => {});
+        return { id: 0, username: "viewer", role: "viewer", avatar: "" } as unknown as UserRow;
+      }
+    } catch {}
+  }
+  return null;
 }
 
 /** 生成 GitHub 授权跳转地址；未配置 OAuth 时返回 null（前端改用密码登录） */

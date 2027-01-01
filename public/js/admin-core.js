@@ -67,6 +67,9 @@ function buildAdminShell() {
             <a class="admin-nav-item" href="#/admin/system" data-nav="system"><span class="ico"><i data-lucide="activity"></i></span><span>系统状态</span></a>
             <a class="admin-nav-item" href="#/admin/ops" data-nav="ops"><span class="ico"><i data-lucide="gauge"></i></span><span>运维面板</span></a>
             <a class="admin-nav-item" href="#/admin/2fa" data-nav="2fa"><span class="ico"><i data-lucide="key-round"></i></span><span>两步验证</span></a>
+            <a class="admin-nav-item" href="#/admin/snapshots" data-nav="snapshots"><span class="ico"><i data-lucide="history"></i></span><span>站点时光机</span></a>
+            <a class="admin-nav-item" href="#/admin/health" data-nav="health"><span class="ico"><i data-lucide="heart-pulse"></i></span><span>内容健康分</span></a>
+            <a class="admin-nav-item" href="#/admin/viewer" data-nav="viewer"><span class="ico"><i data-lucide="eye"></i></span><span>访客口令</span></a>
             <a class="admin-nav-item" href="#/admin/settings" data-nav="settings"><span class="ico"><i data-lucide="settings"></i></span><span>设置</span></a>
           </div>
         </nav>
@@ -387,6 +390,9 @@ function setAdminActive() {
     [/^#\/admin\/shortlinks/, "shortlinks"],
     [/^#\/admin\/crawl/, "crawl"],
     [/^#\/admin\/notifications/, "notifications"],
+    [/^#\/admin\/snapshots/, "snapshots"],
+    [/^#\/admin\/health/, "health"],
+    [/^#\/admin\/viewer/, "viewer"],
     [/^#\/admin\/insights/, "insights"],
     [/^#\/admin\/enrich/, "enrich"],
     [/^#\/admin\/preflight/, "preflight"],
@@ -426,6 +432,9 @@ function setAdminActive() {
     else if (/^#\/admin\/shortlinks/.test(hash)) crumb = "短链追踪";
     else if (/^#\/admin\/crawl/.test(hash)) crumb = "巡检与推送";
     else if (/^#\/admin\/notifications/.test(hash)) crumb = "通知中心";
+    else if (/^#\/admin\/snapshots/.test(hash)) crumb = "站点时光机";
+    else if (/^#\/admin\/health/.test(hash)) crumb = "内容健康分";
+    else if (/^#\/admin\/viewer/.test(hash)) crumb = "访客口令";
     else if (/^#\/admin\/settings/.test(hash)) crumb = "设置";
     titleEl.textContent = crumb;
   }
@@ -501,6 +510,18 @@ function renderAdminInner() {
   }
   if (hash.startsWith("#/admin/notifications")) {
     renderNotifications();
+    return;
+  }
+  if (hash.startsWith("#/admin/snapshots")) {
+    renderSnapshots();
+    return;
+  }
+  if (hash.startsWith("#/admin/health")) {
+    renderHealth();
+    return;
+  }
+  if (hash.startsWith("#/admin/viewer")) {
+    renderViewer();
     return;
   }
   if (hash.startsWith("#/admin/merge")) {

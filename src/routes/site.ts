@@ -80,10 +80,31 @@ if (method === "POST" && seg.length === 2 && seg[1] === "upload") {
   if (!isAdmin(user)) return json({ error: "需要管理员权限" }, 401);
   const body = await readJson(req);
   if (!body.data || !body.name) return json({ error: "缺少数据" }, 400);
-  const key = `images/${Date.now()}-${body.name.replace(/[^\w.\-]/g, "_")}`;
+  const contentType = String(body.type || "image/png");
+  const safeName = String(body.name).replace(/\.[^.]+$/, "").replace(/[^\w.\-]/g, "_").slice(0, 60) + (contentType === "image/webp" ? ".webp" : "");
+  const key = `images/${Date.now()}-${safeName}`;
   const binary = Uint8Array.from(atob(body.data), (c) => c.charCodeAt(0));
-  await env.BUCKET.put(key, binary, { httpMetadata: { contentType: body.type || "image/png" } });
-  return json({ url: `/api/files/${key}` }, 201);
+  await env.BUCKET.put(key, binary, { httpMetadata: { contentType } });
+  // AI alt 描述：Workers AI 图像理解，best-effort 不阻塞上传；结果落库供 SEO 复用
+  let alt = "";
+  if (body.aiAlt !== false && env.AI && /^image\//i.test(contentType) && !/svg|gif/i.test(contentType)) {
+    try {
+      const out: any = await env.AI.run("@cf/llava-hf/llava-1.5-7b-hf", {
+        image: Array.from(binary),
+        prompt: "Describe this image in one concise Chinese sentence for image alt text. Output only the description, no quotes or prefix.",
+        max_tokens: 96,
+      });
+      const textOf = (v: any): string => {
+        if (typeof v === "string") return v;
+        if (Array.isArray(v)) return v.map(textOf).find(Boolean) || "";
+        if (v && typeof v === "object") return textOf(v.description || v.caption || v.response || v.result || v.output || v.text || v.content);
+        return "";
+      };
+      alt = textOf(out).replace(/^["'「]|["'」]$/g, "").trim().slice(0, 200);
+      if (alt) await env.DB.prepare("INSERT INTO image_alts (key, alt, created_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET alt = excluded.alt").bind(key, alt, Date.now()).run();
+    } catch {}
+  }
+  return json({ url: `/api/files/${key}`, key, alt, bytes: binary.length }, 201);
 }
 
 if (method === "POST" && seg.length === 2 && seg[1] === "view") {
