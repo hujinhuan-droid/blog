@@ -16,7 +16,10 @@ import {
   absUrl,
   securityHeaders,
   assetCacheControl,
+  classifyDevice,
+  classifySource,
 } from "./util";
+import { resolveShortLinkTarget } from "./shortlink";
 // R27 阶段2：前台文档由 Astro 渲染；SSG 端点（robots/sitemap/feed）也迁至 Astro。
 import { handle as astroHandle } from "@astrojs/cloudflare/handler";
 import { maintenancePage } from "./maintenance";
@@ -36,8 +39,28 @@ export default {
     if (path[0] === "feed.xml") return await cachedResponse(req, url.search ? "/feed.xml" + url.search : "/feed.xml", 300, astroRender);
 
     // API 请求统一交给 Hono：建表兜底 / 用户解析 / 写后失效 / 错误兜底均为其中间件，
-    // 业务路由已按 posts/auth/admin/ai/site 分域挂载于 apiApp，契约不变。
+    // 业务路由已按 posts/auth/admin/ai/site/features 分域挂载于 apiApp，契约不变。
     if (path[0] === "api") return apiApp.fetch(req, env);
+
+    // 短链跳转 /s/:code：只做查表、计数与渠道归因，管理路由仍在 features 域
+    if (path[0] === "s" && path.length === 2) {
+      const code = path[1].toLowerCase();
+      const row = await env.DB.prepare("SELECT target, channel FROM short_links WHERE code = ?").bind(code).first() as any;
+      if (!row) return new Response("短链不存在", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", ...securityHeaders() } });
+      await env.DB.prepare("UPDATE short_links SET clicks = clicks + 1 WHERE code = ?").bind(code).run();
+      const target = resolveShortLinkTarget(row.target, row.channel, code) || "/";
+      try {
+        const now = Date.now();
+        const day = new Date(now).toISOString().slice(0, 10);
+        const u = new URL(target);
+        const slug = decodeURIComponent(u.pathname.split("/").filter(Boolean)[1] || "");
+        const cs = classifySource(req.headers.get("referer") || "", u.hostname.toLowerCase());
+        await env.DB.prepare(
+          "INSERT INTO visit_log (day, ts, slug, path, device, source, referer, visitor) VALUES (?, ?, ?, ?, ?, ?, ?, '')"
+        ).bind(day, now, slug, `/s/${code}`, classifyDevice(req.headers.get("user-agent") || ""), cs.source, row.channel ? `shortlink/${row.channel}` : "shortlink").run();
+      } catch {}
+      return Response.redirect(target, 302);
+    }
 
     // 维护模式：非管理员访问内容页（爬虫与真人一致） → 返回维护页（含管理员登录框）
     const user = await currentUser(req, env);

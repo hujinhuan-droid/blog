@@ -10,6 +10,7 @@ import { currentUser, parseCookies, clearSessionCookie, isSecureRequest } from "
 import { json, anonCache, isAdmin } from "./util";
 import { getSettings, listTags } from "./db";
 import { purgeEdgeCache } from "./cache";
+import { notificationForWrite, pushNotification } from "./notify";
 import type { Env } from "./types";
 import type { ApiHonoEnv } from "./routes/context";
 import { handleApi } from "./routes";
@@ -74,6 +75,15 @@ async function ensureSchema(env: Env): Promise<void> {
       schemaSummaryReady = true;
     } catch {}
   }
+  // 0019/0020 新功能表兜底
+  try {
+    await env.DB.exec(
+      "CREATE TABLE IF NOT EXISTS ai_ask_log (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, hits INTEGER NOT NULL DEFAULT 0, has_reference INTEGER NOT NULL DEFAULT 0, unanswered INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);" +
+      "CREATE TABLE IF NOT EXISTS short_links (code TEXT PRIMARY KEY, target TEXT NOT NULL, channel TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', clicks INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '');" +
+      "CREATE TABLE IF NOT EXISTS crawl_log (id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL DEFAULT 'all', total INTEGER NOT NULL DEFAULT 0, broken INTEGER NOT NULL DEFAULT 0, details TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL);" +
+      "CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL DEFAULT 'system', title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', level TEXT NOT NULL DEFAULT 'info', read INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);"
+    );
+  } catch {}
 }
 
 export const apiApp = new Hono<ApiHonoEnv>();
@@ -110,11 +120,14 @@ apiApp.use("/api/*", async (c, next) => {
   await next();
 });
 
-// 写后失效：任何成功的写操作都 purge feed/sitemap/robots + 爬虫 SSR 缓存
+// 写后失效 + 站内通知：任何成功的写操作都 purge feed/sitemap/robots + 爬虫 SSR 缓存，
+// 并按业务动作生成一条后台通知（best-effort，不影响主流程）
 apiApp.use("/api/*", async (c, next) => {
   await next();
   if (c.req.method !== "GET" && c.res.status < 400) {
     await purgeEdgeCache(c.req.raw);
+    const n = notificationForWrite(c.req.method, new URL(c.req.url).pathname, c.res.status);
+    if (n) await pushNotification(c.env.DB, n);
   }
 });
 

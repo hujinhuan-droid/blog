@@ -205,3 +205,210 @@ async function renderImport() {
     finally { btn.disabled = false; btn.innerHTML = `<i data-lucide="upload"></i> 开始导入`; }
   };
 }
+
+async function renderShortlinks() {
+  const app = adminMain();
+  app.innerHTML = adminSkeleton();
+  const d = await (await api("/admin/shortlinks")).json().catch(() => ({}));
+  const links = d.links || [];
+  const wrap = el(`<div class="form">
+    <h2 style="margin:0">短链与渠道追踪</h2>
+    <p class="muted">生成 <code>/s/短码</code> 分享链接，访问自动带 UTM 参数（utm_source / utm_medium / utm_campaign）并计入流量中心。</p>
+    <fieldset class="set-group">
+      <legend>新建短链</legend>
+      <label>目标地址（站内路径如 /post/xxx，或完整 http(s) 链接）</label>
+      <input type="text" id="sl-target" placeholder="/post/你的文章-slug" />
+      <label>渠道名称（用于 UTM 与来源归因，如 wechat / gzh / zhihu）</label>
+      <input type="text" id="sl-channel" placeholder="wechat" />
+      <label>备注标题（选填）</label>
+      <input type="text" id="sl-title" placeholder="公众号推文引流" />
+      <label>自定义短码（选填，留空自动生成）</label>
+      <input type="text" id="sl-code" placeholder="3–24 位字母数字" />
+      <button type="button" class="btn btn-primary" id="sl-create" style="margin-top:12px">创建短链</button>
+    </fieldset>
+    <fieldset class="set-group">
+      <legend>已有短链（${links.length}）</legend>
+      ${links.length ? `<div style="display:grid;gap:8px">${links.map((l) => `
+        <div class="dash-card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px">
+          <div style="min-width:0;flex:1">
+            <b><a href="/s/${escHtml(l.code)}" target="_blank">${escHtml(d.host || location.host)}/s/${escHtml(l.code)}</a></b>
+            <div class="muted" style="font-size:12px">${escHtml(l.title || l.target)} · 渠道 ${escHtml(l.channel || "direct")} · <b>${l.clicks || 0}</b> 次点击 · ${fmtDate(l.created_at)}</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn btn-sm" data-sl-copy="${escHtml(l.code)}">复制链接</button>
+            <button type="button" class="btn btn-sm" data-sl-del="${escHtml(l.code)}">删除</button>
+          </div>
+        </div>`).join("")}</div>` : `<p class="muted">暂无短链。</p>`}
+    </fieldset>
+  </div>`);
+  app.innerHTML = "";
+  app.appendChild(wrap);
+  document.getElementById("sl-create").onclick = async () => {
+    const body = {
+      target: document.getElementById("sl-target").value.trim(),
+      channel: document.getElementById("sl-channel").value.trim(),
+      title: document.getElementById("sl-title").value.trim(),
+      code: document.getElementById("sl-code").value.trim(),
+    };
+    const r = await api("/admin/shortlinks", { method: "POST", body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) { toast(`已创建 /s/${j.code}`); renderShortlinks(); }
+    else toast(j.error || "创建失败");
+  };
+  wrap.querySelectorAll("[data-sl-copy]").forEach((b) => {
+    b.onclick = async () => {
+      const url = `${location.origin}/s/${b.getAttribute("data-sl-copy")}`;
+      try { await navigator.clipboard.writeText(url); toast("短链已复制"); } catch { toast(url); }
+    };
+  });
+  wrap.querySelectorAll("[data-sl-del]").forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm("确定删除这条短链？")) return;
+      const r = await api(`/admin/shortlinks/${encodeURIComponent(b.getAttribute("data-sl-del"))}`, { method: "DELETE" });
+      if (r.ok) { toast("已删除"); renderShortlinks(); }
+    };
+  });
+}
+
+async function renderCrawlCenter() {
+  const app = adminMain();
+  app.innerHTML = adminSkeleton();
+  const [crawl, push] = await Promise.all([
+    (await api("/admin/crawl")).json().catch(() => ({})),
+    (await api("/admin/push-status")).json().catch(() => ({})),
+  ]);
+  const history = crawl.history || [];
+  const ix = push.indexnow || { items: [], total: 0, ok: 0, failed: 0 };
+  const hooks = push.webhooks || [];
+  const wrap = el(`<div class="form">
+    <h2 style="margin:0">全站巡检与推送状态</h2>
+    <p class="muted">按需检查站内链接与图片可达性，并集中查看 IndexNow / Webhook 投递结果，支持失败补推。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:14px 0">
+      <button type="button" class="btn btn-primary" id="crawl-run" data-scope="all"><i data-lucide="scan-search"></i> 全站巡检（链接 + 图片）</button>
+      <button type="button" class="btn" id="crawl-links" data-scope="links">仅查内链</button>
+      <button type="button" class="btn" id="crawl-images" data-scope="images">仅查图片</button>
+    </div>
+    <div id="crawl-result"></div>
+    <fieldset class="set-group">
+      <legend>推送状态 · IndexNow（成功 ${ix.ok} / 失败 ${ix.failed} / 共 ${ix.total}）</legend>
+      ${ix.items.length ? `<div style="max-height:260px;overflow:auto">${ix.items.map((x) => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px">
+          <span>${x.status === 200 ? "✅" : "❌"} ${escHtml(x.url)} <span class="muted">${escHtml(String(x.resp || "").slice(0, 60))}</span></span>
+          <span style="display:flex;gap:6px"><span class="muted">${fmtDate(x.created_at)}</span>${x.status === 200 ? "" : `<button type="button" class="btn btn-sm" data-retry="${escHtml(x.url)}">补推</button>`}</span>
+        </div>`).join("")}</div>` : `<p class="muted">暂无 IndexNow 推送记录。</p>`}
+    </fieldset>
+    ${hooks.length ? `<fieldset class="set-group"><legend>Webhook 投递（最近 ${hooks.length} 条）</legend>
+      ${hooks.map((h) => `<div style="padding:4px 0;font-size:12px">${String(h.detail || "").includes("err:") ? "❌" : "✅"} ${escHtml(h.target)} <span class="muted">${escHtml(h.detail || "")} · ${fmtDate(h.created_at)}</span></div>`).join("")}
+    </fieldset>` : ""}
+    <fieldset class="set-group">
+      <legend>巡检历史</legend>
+      ${history.length ? history.map((h) => `<div class="muted" style="padding:4px 0">${h.broken ? "⚠️" : "✅"} ${fmtDate(h.created_at)} · ${escHtml(h.scope)} · 检查 ${h.total} 项 · 异常 ${h.broken}</div>`).join("") : `<p class="muted">尚未执行巡检。</p>`}
+    </fieldset>
+  </div>`);
+  app.innerHTML = "";
+  app.appendChild(wrap);
+  const run = async (scope) => {
+    const btn = wrap.querySelector(`[data-scope="${scope}"]`);
+    const box = document.getElementById("crawl-result");
+    btn.disabled = true;
+    box.innerHTML = `<p class="muted">巡检中，正在并发检测链接与图片…</p>`;
+    try {
+      const r = await api("/admin/crawl", { method: "POST", body: JSON.stringify({ scope }) });
+      const j = await r.json().catch(() => ({}));
+      box.innerHTML = `<fieldset class="set-group"><legend>本次巡检：检查 ${j.total || 0} 项，异常 ${j.brokenCount || 0} 项</legend>
+        ${(j.broken || []).length ? (j.broken || []).map((b) => `<div style="padding:4px 0;color:var(--danger);font-size:12px">❌ ${escHtml(b.url)} (${b.status || "网络错误"}) · ${escHtml(b.from)}</div>`).join("") : `<p class="muted">全部可达，未发现死链或坏图。</p>`}
+      </fieldset>`;
+      toast(`巡检完成：${j.brokenCount || 0} 处异常`);
+    } catch { toast("巡检请求异常"); }
+    finally { btn.disabled = false; }
+  };
+  wrap.querySelectorAll("[data-scope]").forEach((b) => { b.onclick = () => run(b.getAttribute("data-scope")); });
+  wrap.querySelectorAll("[data-retry]").forEach((b) => {
+    b.onclick = async () => {
+      const r = await api("/admin/push/retry", { method: "POST", body: JSON.stringify({ url: b.getAttribute("data-retry") }) });
+      toast(r.ok ? "已补推 IndexNow" : "补推失败");
+      if (r.ok) renderCrawlCenter();
+    };
+  });
+}
+
+async function renderNotifications() {
+  const app = adminMain();
+  app.innerHTML = adminSkeleton();
+  const d = await (await api("/admin/notifications")).json().catch(() => ({}));
+  const items = d.items || [];
+  const wrap = el(`<div class="form">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+      <h2 style="margin:0">站内通知中心</h2>
+      <button type="button" class="btn btn-sm" id="nt-readall">全部标为已读</button>
+    </div>
+    <p class="muted">未读 ${d.unread || 0} 条 · 由发布、评论、导入、AI 批量与巡检自动触发。</p>
+    ${items.length ? `<div style="display:grid;gap:8px">${items.map((n) => `
+      <div class="dash-card" style="padding:10px 12px;opacity:${n.read ? 0.65 : 1}">
+        <div style="display:flex;justify-content:space-between;gap:10px">
+          <b>${n.read ? "·" : "🔔"} ${escHtml(n.title)}</b>
+          <span class="muted" style="font-size:12px">${fmtDate(n.created_at)}</span>
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:4px">${escHtml(n.body || "")}</div>
+      </div>`).join("")}</div>` : `<p class="muted">暂无通知。</p>`}
+  </div>`);
+  app.innerHTML = "";
+  app.appendChild(wrap);
+  document.getElementById("nt-readall").onclick = async () => {
+    await api("/admin/notifications/read", { method: "POST", body: "{}" });
+    toast("已全部标为已读");
+    renderNotifications();
+    loadBellBadge();
+  };
+}
+
+// 顶栏通知铃铛：未读徽标 + 点击展开最近 10 条
+async function loadBellBadge() {
+  const badge = document.getElementById("adminBellBadge");
+  if (!badge) return;
+  try {
+    const d = await (await api("/admin/notifications")).json();
+    badge.textContent = d.unread > 0 ? String(d.unread > 99 ? "99+" : d.unread) : "";
+    badge.style.display = d.unread > 0 ? "inline-flex" : "none";
+  } catch {}
+}
+
+function bindAdminBell() {
+  const bell = document.getElementById("adminBell");
+  if (!bell || bell.dataset.bound) return;
+  bell.dataset.bound = "1";
+  loadBellBadge();
+  bell.onclick = async () => {
+    const panel = document.getElementById("adminBellPanel");
+    if (!panel) return;
+    const show = panel.hidden;
+    panel.hidden = !show;
+    if (!show) return;
+    panel.innerHTML = `<div class="muted" style="padding:12px">加载中…</div>`;
+    const d = await (await api("/admin/notifications")).json().catch(() => ({}));
+    const items = (d.items || []).slice(0, 10);
+    panel.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--border)">
+        <b>站内通知</b>
+        <button type="button" class="btn btn-sm" id="bell-read">全部已读</button>
+      </div>
+      <div style="max-height:320px;overflow:auto">${items.length ? items.map((n) => `
+        <div style="padding:9px 12px;border-bottom:1px solid var(--border);opacity:${n.read ? 0.65 : 1}">
+          <div style="font-size:13px;font-weight:${n.read ? 400 : 600}">${n.read ? "" : "🔔 "}${escHtml(n.title)}</div>
+          <div class="muted" style="font-size:11px;margin-top:2px">${escHtml(n.body || "")} · ${fmtDate(n.created_at)}</div>
+        </div>`).join("") : `<div class="muted" style="padding:14px">暂无通知</div>`}</div>
+      <a href="#/admin/notifications" class="admin-menu-item" id="bell-more">查看全部通知 →</a>`;
+    const rd = document.getElementById("bell-read");
+    if (rd) rd.onclick = async () => {
+      await api("/admin/notifications/read", { method: "POST", body: "{}" });
+      panel.hidden = true;
+      loadBellBadge();
+    };
+    const more = document.getElementById("bell-more");
+    if (more) more.onclick = () => { panel.hidden = true; };
+  };
+  document.addEventListener("click", (e) => {
+    const panel = document.getElementById("adminBellPanel");
+    if (panel && !panel.hidden && !bell.contains(e.target) && !panel.contains(e.target)) panel.hidden = true;
+  });
+}

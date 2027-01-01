@@ -56,6 +56,9 @@ function buildAdminShell() {
             <a class="admin-nav-item" href="#/admin/insights" data-nav="insights"><span class="ico"><i data-lucide="scan-search"></i></span><span>SEO 体检</span></a>
             <a class="admin-nav-item" href="#/admin/enrich" data-nav="enrich"><span class="ico"><i data-lucide="wand-sparkles"></i></span><span>AI 补全</span></a>
             <a class="admin-nav-item" href="#/admin/topics" data-nav="topics"><span class="ico"><i data-lucide="lightbulb"></i></span><span>AI 选题工坊</span></a>
+            <a class="admin-nav-item" href="#/admin/shortlinks" data-nav="shortlinks"><span class="ico"><i data-lucide="link-2"></i></span><span>短链追踪</span></a>
+            <a class="admin-nav-item" href="#/admin/crawl" data-nav="crawl"><span class="ico"><i data-lucide="radar"></i></span><span>巡检与推送</span></a>
+            <a class="admin-nav-item" href="#/admin/notifications" data-nav="notifications"><span class="ico"><i data-lucide="bell"></i></span><span>通知中心</span></a>
             <a class="admin-nav-item" href="#/admin/preflight" data-nav="preflight"><span class="ico"><i data-lucide="shield-check"></i></span><span>发布预检</span></a>
           </div>
           <div class="admin-nav-group">
@@ -86,6 +89,10 @@ function buildAdminShell() {
         <header class="admin-topbar">
           <span class="admin-top-title" id="admin-top-title">概览</span>
           <button type="button" class="admin-cmd-trigger" id="adminCmdBtn"><i data-lucide="search"></i><span>搜索文章、标签或执行操作…</span><kbd>Ctrl K</kbd></button>
+          <div class="admin-bell-wrap">
+            <button type="button" class="admin-bell" id="adminBell" title="站内通知" aria-label="站内通知"><i data-lucide="bell"></i><span class="admin-bell-badge" id="adminBellBadge" style="display:none"></span></button>
+            <div class="admin-bell-panel" id="adminBellPanel" hidden></div>
+          </div>
           <a class="admin-home-btn" href="#/" title="返回网站首页"><i data-lucide="home"></i> 返回首页</a>
         </header>
         <div class="admin-main" id="admin-main"></div>
@@ -93,6 +100,7 @@ function buildAdminShell() {
     </div>`;
   bindAdminUserMenu();
   bindAdminShellExtras();
+  if (typeof window.bindAdminBell === "function") window.bindAdminBell();
 }
 
 // 侧栏折叠 + 全局命令面板入口
@@ -376,6 +384,9 @@ function setAdminActive() {
     [/^#\/admin\/collections/, "collections"],
     [/^#\/admin\/import/, "import"],
     [/^#\/admin\/topics/, "topics"],
+    [/^#\/admin\/shortlinks/, "shortlinks"],
+    [/^#\/admin\/crawl/, "crawl"],
+    [/^#\/admin\/notifications/, "notifications"],
     [/^#\/admin\/insights/, "insights"],
     [/^#\/admin\/enrich/, "enrich"],
     [/^#\/admin\/preflight/, "preflight"],
@@ -412,6 +423,9 @@ function setAdminActive() {
     else if (/^#\/admin\/collections/.test(hash)) crumb = "合集编排";
     else if (/^#\/admin\/import/.test(hash)) crumb = "Markdown 导入";
     else if (/^#\/admin\/topics/.test(hash)) crumb = "AI 选题工坊";
+    else if (/^#\/admin\/shortlinks/.test(hash)) crumb = "短链追踪";
+    else if (/^#\/admin\/crawl/.test(hash)) crumb = "巡检与推送";
+    else if (/^#\/admin\/notifications/.test(hash)) crumb = "通知中心";
     else if (/^#\/admin\/settings/.test(hash)) crumb = "设置";
     titleEl.textContent = crumb;
   }
@@ -475,6 +489,18 @@ function renderAdminInner() {
   }
   if (hash.startsWith("#/admin/topics")) {
     renderTopics();
+    return;
+  }
+  if (hash.startsWith("#/admin/shortlinks")) {
+    renderShortlinks();
+    return;
+  }
+  if (hash.startsWith("#/admin/crawl")) {
+    renderCrawlCenter();
+    return;
+  }
+  if (hash.startsWith("#/admin/notifications")) {
+    renderNotifications();
     return;
   }
   if (hash.startsWith("#/admin/merge")) {

@@ -11,6 +11,9 @@ import { json, isAdmin, readJson } from "../util";
 import { createPost, getPostById, logAudit } from "../db";
 import { COLLECTION_MARK, PAGEBREAK } from "../merge";
 import { callAI, embedText, genCoverImage, upsertVector } from "../ai";
+import { submitIndexNow, SITE_HOST } from "../site-notify";
+import { pushNotification, listNotifications } from "../notify";
+import { resolveShortLinkTarget, newShortCode } from "../shortlink";
 
 export const featuresRoutes = new Hono<ApiHonoEnv>();
 
@@ -354,4 +357,138 @@ featuresRoutes.post("/admin/import", async (c) => {
   }
   await logAudit(c.env.DB, { actor: c.get("user")!.username, action: "md_import", target: `${imported.length} 篇`, detail: `跳过 ${skipped.length} / 失败 ${failed.length}` });
   return json({ ok: true, imported, skipped, failed, counts: { imported: imported.length, skipped: skipped.length, failed: failed.length } });
+});
+
+/* ═══════════════════════════════════════════════════════════════════
+   ④ 短链 /s/:code 与渠道追踪
+   ═══════════════════════════════════════════════════════════════════ */
+
+featuresRoutes.get("/admin/shortlinks", async (c) => {
+  if (!admin(c)) return deny();
+  const rows = await c.env.DB.prepare("SELECT * FROM short_links ORDER BY created_at DESC LIMIT 100").all() as any;
+  return json({ links: rows.results || [], host: SITE_HOST });
+});
+
+featuresRoutes.post("/admin/shortlinks", async (c) => {
+  if (!admin(c)) return deny();
+  const body = await readJson(c.req.raw);
+  const target = String(body.target || "").trim();
+  if (!resolveShortLinkTarget(target, "", "x")) return json({ error: "目标需为站内路径或 http(s) 链接" }, 400);
+  const channel = String(body.channel || "").trim().slice(0, 40);
+  const title = String(body.title || "").trim().slice(0, 120);
+  let code = String(body.code || "").trim().toLowerCase();
+  if (code) {
+    if (!/^[a-z0-9_-]{3,24}$/.test(code)) return json({ error: "短码仅支持 3–24 位字母、数字、下划线或连字符" }, 400);
+    const exists = await c.env.DB.prepare("SELECT code FROM short_links WHERE code = ?").bind(code).first();
+    if (exists) return json({ error: "该短码已存在" }, 409);
+  } else {
+    for (let i = 0; i < 4; i++) {
+      code = newShortCode();
+      const exists = await c.env.DB.prepare("SELECT code FROM short_links WHERE code = ?").bind(code).first();
+      if (!exists) break;
+    }
+  }
+  await c.env.DB.prepare(
+    "INSERT INTO short_links (code, target, channel, title, clicks, created_at, created_by) VALUES (?, ?, ?, ?, 0, ?, ?)"
+  ).bind(code, target, channel, title, Date.now(), c.get("user")!.username).run();
+  await logAudit(c.env.DB, { actor: c.get("user")!.username, action: "shortlink_create", target: code, detail: `${channel || "direct"} → ${target}` });
+  return json({ ok: true, code, url: `/s/${code}`, fullUrl: resolveShortLinkTarget(target, channel, code) }, 201);
+});
+
+featuresRoutes.delete("/admin/shortlinks/:code", async (c) => {
+  if (!admin(c)) return deny();
+  const code = String(c.req.param("code") || "");
+  await c.env.DB.prepare("DELETE FROM short_links WHERE code = ?").bind(code).run();
+  await logAudit(c.env.DB, { actor: c.get("user")!.username, action: "shortlink_delete", target: code });
+  return json({ ok: true });
+});
+
+/* ═══════════════════════════════════════════════════════════════════
+   ⑤ 全站巡检与推送状态中心
+   ═══════════════════════════════════════════════════════════════════ */
+
+featuresRoutes.get("/admin/crawl", async (c) => {
+  if (!admin(c)) return deny();
+  const rows = await c.env.DB.prepare("SELECT id, scope, total, broken, created_at FROM crawl_log ORDER BY id DESC LIMIT 20").all() as any;
+  return json({ history: rows.results || [] });
+});
+
+featuresRoutes.post("/admin/crawl", async (c) => {
+  if (!admin(c)) return deny();
+  const body = await readJson(c.req.raw);
+  const scope = String(body.scope || "all");
+  const posts = await c.env.DB.prepare("SELECT id, slug, title, cover, content FROM posts WHERE deleted_at IS NULL").all() as any;
+  const targets = new Map<string, string>();
+  for (const p of (posts.results || []) as any[]) {
+    const from = `#${p.id} ${p.title}`;
+    if (p.cover && (scope === "all" || scope === "images")) targets.set(String(p.cover), from);
+    const text = String(p.content || "");
+    if (scope === "all" || scope === "images") {
+      for (const m of text.matchAll(/\/api\/files\/[A-Za-z0-9._\/-]+/g)) targets.set(m[0], from);
+    }
+    if (scope === "all" || scope === "links") {
+      for (const m of text.matchAll(/\/post\/([^\s"')\]]+)/g)) targets.set(`/post/${m[1]}`, from);
+    }
+  }
+  const entries = [...targets.entries()].slice(0, 60);
+  const broken: Array<{ url: string; status: number; from: string }> = [];
+  for (let i = 0; i < entries.length; i += 8) {
+    const batch = entries.slice(i, i + 8);
+    await Promise.all(batch.map(async ([url, from]) => {
+      const full = url.startsWith("/") ? `https://${SITE_HOST}${url}` : url;
+      try {
+        const r = await fetch(full, { method: "GET" });
+        await r.body?.cancel?.();
+        if (!r.ok) broken.push({ url, status: r.status, from });
+      } catch { broken.push({ url, status: 0, from }); }
+    }));
+  }
+  await c.env.DB.prepare("INSERT INTO crawl_log (scope, total, broken, details, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(scope, entries.length, broken.length, JSON.stringify(broken.slice(0, 50)), Date.now()).run();
+  await logAudit(c.env.DB, { actor: c.get("user")!.username, action: "site_crawl", target: scope, detail: `${entries.length} 项，异常 ${broken.length}` });
+  if (broken.length) await pushNotification(c.env.DB, { type: "crawl", title: `全站巡检发现 ${broken.length} 处异常`, body: "请查看「全站巡检」明细", level: "warning" });
+  return json({ ok: true, scope, total: entries.length, brokenCount: broken.length, broken, checkedAt: Date.now() });
+});
+
+featuresRoutes.get("/admin/push-status", async (c) => {
+  if (!admin(c)) return deny();
+  const idx = await c.env.DB.prepare("SELECT * FROM indexnow_log ORDER BY created_at DESC LIMIT 30").all() as any;
+  const stat = await c.env.DB.prepare(
+    "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 200 THEN 1 ELSE 0 END) AS ok, SUM(CASE WHEN status != 200 THEN 1 ELSE 0 END) AS failed FROM indexnow_log"
+  ).first() as any;
+  const hooks = await c.env.DB.prepare("SELECT * FROM audit_log WHERE action = 'webhook_fire' ORDER BY id DESC LIMIT 20").all() as any;
+  const crawl = await c.env.DB.prepare("SELECT id, scope, total, broken, created_at FROM crawl_log ORDER BY id DESC LIMIT 1").first() as any;
+  return json({
+    indexnow: { items: idx.results || [], total: Number(stat?.total) || 0, ok: Number(stat?.ok) || 0, failed: Number(stat?.failed) || 0 },
+    webhooks: hooks.results || [],
+    lastCrawl: crawl || null,
+  });
+});
+
+featuresRoutes.post("/admin/push/retry", async (c) => {
+  if (!admin(c)) return deny();
+  const body = await readJson(c.req.raw);
+  const url = String(body.url || "").trim();
+  if (!/^https?:\/\//i.test(url)) return json({ error: "请提供完整的 http(s) URL" }, 400);
+  await submitIndexNow(c.env, [url]);
+  await logAudit(c.env.DB, { actor: c.get("user")!.username, action: "indexnow_retry", target: url });
+  return json({ ok: true });
+});
+
+/* ═══════════════════════════════════════════════════════════════════
+   ⑥ 站内通知中心
+   ═══════════════════════════════════════════════════════════════════ */
+
+featuresRoutes.get("/admin/notifications", async (c) => {
+  if (!admin(c)) return deny();
+  return json(await listNotifications(c.env.DB, 30));
+});
+
+featuresRoutes.post("/admin/notifications/read", async (c) => {
+  if (!admin(c)) return deny();
+  const body = await readJson(c.req.raw);
+  const id = Number(body.id);
+  if (Number.isFinite(id) && id > 0) await c.env.DB.prepare("UPDATE notifications SET read = 1 WHERE id = ?").bind(id).run();
+  else await c.env.DB.prepare("UPDATE notifications SET read = 1 WHERE read = 0").run();
+  return json({ ok: true });
 });

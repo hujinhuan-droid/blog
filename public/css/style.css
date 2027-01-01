@@ -1653,6 +1653,13 @@ body.admin-collapsed .admin-collapse-btn { transform: rotate(180deg); }
   border: 1px solid var(--border); background: var(--bg); color: var(--muted);
 }
 @media (max-width: 900px) { .admin-cmd-trigger { min-width: 0; } .admin-cmd-trigger > span, .admin-cmd-trigger kbd { display: none; } }
+.admin-bell-wrap { position: relative; flex: none; }
+.admin-bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); cursor: pointer; }
+.admin-bell:hover { border-color: var(--primary); color: var(--primary); }
+.admin-bell .lucide { width: 17px; height: 17px; }
+.admin-bell-badge { position: absolute; top: -5px; right: -5px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #ef4444; color: #fff; font-size: 10px; font-weight: 700; align-items: center; justify-content: center; }
+.admin-bell-panel { position: absolute; top: 44px; right: 0; width: 340px; max-width: 88vw; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.18); z-index: 60; overflow: hidden; }
+.admin-bell-panel[hidden] { display: none; }
 
 /* 旧 .stats-panel 是 auto-fill 网格，新子容器需跨满整行，否则被压进 110px 单列 */
 .stats-panel > .kpi-grid, .stats-panel > .stat-mini-row, .stats-panel > .stat-chart { grid-column: 1 / -1; }
