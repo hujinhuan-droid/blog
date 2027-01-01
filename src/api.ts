@@ -20,6 +20,7 @@ import { adminRoutes } from "./routes/admin";
 import { aiRoutes } from "./routes/ai";
 import { siteRoutes } from "./routes/site";
 import { featuresRoutes } from "./routes/features";
+import { gameRoutes } from "./routes/game";
 
 let schema2faReady = false;
 let schemaVisitReady = false;
@@ -84,7 +85,11 @@ async function ensureSchema(env: Env): Promise<void> {
       "CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL DEFAULT 'system', title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', level TEXT NOT NULL DEFAULT 'info', read INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);" +
       "CREATE TABLE IF NOT EXISTS site_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL DEFAULT '', payload TEXT NOT NULL, created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '');" +
       "CREATE TABLE IF NOT EXISTS viewer_tokens (token TEXT PRIMARY KEY, label TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_used INTEGER NOT NULL DEFAULT 0, hits INTEGER NOT NULL DEFAULT 0);" +
-      "CREATE TABLE IF NOT EXISTS image_alts (key TEXT PRIMARY KEY, alt TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);"
+      "CREATE TABLE IF NOT EXISTS image_alts (key TEXT PRIMARY KEY, alt TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);" +
+      // 0022 打怪拾荒小游戏排行榜（迁移未 apply 时幂等兜底）
+      "CREATE TABLE IF NOT EXISTS game_scores (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT '匿名猎人', score INTEGER NOT NULL DEFAULT 0, coins INTEGER NOT NULL DEFAULT 0, kills INTEGER NOT NULL DEFAULT 0, duration INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'manual', ip TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);" +
+      "CREATE INDEX IF NOT EXISTS idx_game_score ON game_scores (score DESC, created_at);" +
+      "CREATE INDEX IF NOT EXISTS idx_game_ip ON game_scores (ip, created_at);"
     );
   } catch {}
 }
@@ -156,6 +161,7 @@ apiApp.post("/api/auth/logout", async (c) => {
 // ── 按域路由：worker.ts 不再感知任何业务路径 ──
 // 新功能域显式路由优先于旧域的 /* 通配兼容分发
 apiApp.route("/api", featuresRoutes);
+apiApp.route("/api", gameRoutes);
 apiApp.route("/api", postsRoutes);
 apiApp.route("/api", authRoutes);
 apiApp.route("/api", adminRoutes);
