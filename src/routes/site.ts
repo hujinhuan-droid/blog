@@ -102,7 +102,7 @@ if (method === "POST" && seg.length === 2 && seg[1] === "upload") {
       await ensureVisionAgreed(env);
       const out: any = await env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", {
         image: Array.from(binary),
-        prompt: "请用一句简洁的中文描述这张图片，作为网页图片的 alt 文本。只输出描述本身，不要引号、前缀或解释。",
+        prompt: "Write ONE concise sentence in Simplified Chinese describing this image for a website image alt attribute. Respond ONLY in Simplified Chinese, no English, no quotes, no prefix, no explanation.",
         max_tokens: 96,
       });
       const textOf = (v: any): string => {
