@@ -6,7 +6,6 @@ const BASE_TITLE = document.title;
 // 顶部主导航（可被站点设置中的自定义菜单覆盖；默认项带 i18n key）
 const DEFAULT_MENUS = [
   { key: "m_posts", hash: "#/" },
-  { key: "m_game", hash: "#/game" },
   { key: "m_timeline", hash: "#/timeline" },
   { key: "m_feed", hash: "#/feed" },
   { key: "m_tags", hash: "#/tags" },
@@ -33,7 +32,7 @@ function darken(hex, f) {
 // 仅翻译 UI 文案；文章正文、站点名等用户内容是作者原始语言，不自动翻译。
 const I18N = {
   zh: {
-    m_posts: "文章", m_game: "游戏", m_timeline: "时间轴", m_feed: "动态", m_tags: "标签", m_friends: "朋友们", m_about: "关于",
+    m_posts: "文章", m_timeline: "时间轴", m_feed: "动态", m_tags: "标签", m_friends: "朋友们", m_about: "关于",
     nav_admin: "管理后台", nav_login: "登录", nav_logout: "退出",
     search_ph: "搜索文章…",
     hero_eyebrow: "欢迎来到",
@@ -68,7 +67,7 @@ const I18N = {
     side_l_posts: "篇文章", side_l_tags: "个标签", side_l_days: "天运行", side_l_views: "次阅读",
   },
   zht: {
-    m_posts: "文章", m_game: "遊戲", m_timeline: "時間軸", m_feed: "動態", m_tags: "標籤", m_friends: "朋友們", m_about: "關於",
+    m_posts: "文章", m_timeline: "時間軸", m_feed: "動態", m_tags: "標籤", m_friends: "朋友們", m_about: "關於",
     nav_admin: "管理後台", nav_login: "登錄", nav_logout: "退出",
     search_ph: "搜尋文章…",
     hero_eyebrow: "歡迎來到",
@@ -103,7 +102,7 @@ const I18N = {
     side_l_posts: "篇文章", side_l_tags: "個標籤", side_l_days: "天運行", side_l_views: "次閱讀",
   },
   en: {
-    m_posts: "Posts", m_game: "Game", m_timeline: "Timeline", m_feed: "Feed", m_tags: "Tags", m_friends: "Friends", m_about: "About",
+    m_posts: "Posts", m_timeline: "Timeline", m_feed: "Feed", m_tags: "Tags", m_friends: "Friends", m_about: "About",
     nav_admin: "Admin", nav_login: "Login", nav_logout: "Logout",
     search_ph: "Search posts…",
     hero_eyebrow: "Welcome to",
@@ -760,7 +759,6 @@ function applyPageSeo(hash) {
   const desc = SITE_SETTINGS.seo_description || "记录 AI Agent 的探索、实践与思考";
   let name = "", canonical = location.origin + "/", robots = "";
   if (hash.startsWith("#/timeline")) name = "时间轴";
-  else if (hash.startsWith("#/game")) { name = "打怪拾荒小游戏"; robots = "noindex,nofollow"; }
   else if (hash.startsWith("#/feed")) name = "动态";
   else if (hash.startsWith("#/tags")) name = "标签";
   else if (hash.startsWith("#/friends")) name = "朋友们";
@@ -2058,20 +2056,6 @@ async function loadComments(slug) {
   }
 }
 
-// 打怪拾荒小游戏：游戏代码体量较大（~20KB），读者不进入游戏页就不下载。
-// game.js 暴露 window.renderGame(container)，离开路由时由其清理键盘/RAF 监听。
-function renderGameRoute() {
-  const app = document.getElementById("app");
-  const v = window.__ASSET_V || "0";
-  window.loadScriptOnce(`/js/game.min.js?v=${v}`)
-    .then(() => {
-      if (!location.hash.startsWith("#/game")) return;
-      if (typeof window.renderGame === "function") window.renderGame(app);
-      else app.innerHTML = `<div class="empty">游戏加载失败，请刷新重试</div>`;
-    })
-    .catch(() => { app.innerHTML = `<div class="empty">游戏加载失败，请刷新重试</div>`; });
-}
-
 async function renderTimeline() {
   const app = document.getElementById("app");
   app.innerHTML = `<div class="empty">${t("loading")}</div>`;
@@ -2245,8 +2229,6 @@ function route() {
   stopReadPosition();
   stopReadProgress();
   stopArticleNav();
-  // 离开游戏路由时解绑游戏键盘 / RAF（离开 #/game 自身时 renderGame 会重新挂载）
-  if (window.__gameCleanup) window.__gameCleanup();
   // SPA 切换页面时回到顶部（原先从首页中部点进文章会停在半空）
   if (routeChanged) window.scrollTo(0, 0);
   // 路径式入口（/login、/admin）重定向到哈希路由，避免用户直接输入地址时只看到首页
@@ -2302,7 +2284,6 @@ function route() {
     renderPost(slug, qIdx < 0 ? null : new URLSearchParams(raw.slice(qIdx + 1)).get("chapter"));
     return;
   }
-  if (hash.startsWith("#/game")) return renderGameRoute();
   if (hash.startsWith("#/timeline")) return renderTimeline();
   if (hash.startsWith("#/feed")) return renderFeed();
   if (hash.startsWith("#/search")) return renderSearch();

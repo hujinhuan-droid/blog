@@ -23,7 +23,6 @@ const FILES = [
   ["js/icons.js", "js"],
   ["js/markdown.js", "js"],
   ["js/app.js", "js"],
-  ["js/game.js", "js"],
   ["js/admin-core.js", "js"],
   ["js/admin-content.js", "js"],
   ["js/admin-extra.js", "js"],
